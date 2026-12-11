@@ -61,7 +61,7 @@ Before tagging a stable release, record evidence for:
   CodeQL, and dependency review for `main`.
 - `hermes-live launch-check` with a real provider and exact Hermes worker output.
 - real Hermes submission, SSE completion, retained result, and exact stop.
-- the pinned official Hermes v0.20.0 image, required capabilities, plugin discovery, and a current latest-image check when upstream has moved beyond the pinned baseline.
+- the pinned official Hermes v0.20.0 and v1.0.2 images, required capabilities, plugin discovery, and a current latest-image check when upstream has moved beyond the pinned baseline.
 - immediate receipt and a second conversation turn while a task remains active.
 - default exclusive serialization plus opt-in disjoint read-only concurrency.
 - client detach/reconnect with snapshot and notification deduplication.

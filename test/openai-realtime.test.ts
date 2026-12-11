@@ -276,13 +276,13 @@ describe("OpenAI Realtime adapter helpers", () => {
     });
     expect(semanticVad.session).toMatchObject({
       type: "realtime",
-      model: "gpt-realtime-2",
+      model: "gpt-realtime-2.1",
       reasoning: { effort: "low" },
       parallel_tool_calls: false,
       tool_choice: "auto",
     });
     expect((semanticVad.session.audio as any).input.transcription).toEqual({
-      model: "gpt-4o-mini-transcribe",
+      model: "gpt-transcribe",
     });
 
     const realtime15 = buildOpenAISessionUpdate(testOpenAIConfig({ model: "gpt-realtime-1.5" }), "hello");
@@ -302,6 +302,14 @@ describe("OpenAI Realtime adapter helpers", () => {
 
     expect((hinted.session.audio as any).input.transcription).toEqual({ model: "whisper-1", language: "ru" });
     expect((disabled.session.audio as any).input).not.toHaveProperty("transcription");
+
+    for (const model of ["gpt-transcribe", "gpt-live-transcribe"]) {
+      const current = buildOpenAISessionUpdate(testOpenAIConfig({
+        inputTranscriptionModel: model,
+        inputTranscriptionLanguage: "ca",
+      }), "hello");
+      expect((current.session.audio as any).input.transcription).toEqual({ model, languages: ["ca"] });
+    }
   });
 
   it("can disable tools for provider-only connection probes", () => {
@@ -2204,13 +2212,13 @@ function testOpenAIConfig(
 ): Parameters<typeof buildOpenAISessionUpdate>[0] {
   return {
     baseUrl: "wss://api.openai.com/v1/realtime",
-  model: "gpt-realtime-2",
+  model: "gpt-realtime-2.1",
     voice: "marin",
     reasoningEffort: "low",
     turnDetection: "disabled",
     inputAudioFormat: "pcm16",
     outputAudioFormat: "pcm16",
-    inputTranscriptionModel: "gpt-4o-mini-transcribe",
+    inputTranscriptionModel: "gpt-transcribe",
     ...overrides,
   };
 }

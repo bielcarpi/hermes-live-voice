@@ -1092,7 +1092,7 @@ export function buildOpenAISessionUpdate(
             ? {
                 transcription: {
                   model: config.inputTranscriptionModel,
-                  ...(config.inputTranscriptionLanguage ? { language: config.inputTranscriptionLanguage } : {}),
+                  ...openAITranscriptionLanguage(config.inputTranscriptionModel, config.inputTranscriptionLanguage),
                 },
               }
             : {}),
@@ -1109,6 +1109,12 @@ export function buildOpenAISessionUpdate(
       tool_choice: tools.length > 0 ? "auto" : "none",
     },
   };
+}
+
+function openAITranscriptionLanguage(model: string, language: string | undefined) {
+  if (!language) return {};
+  // The current transcription models replaced the singular hint with a list and reject both.
+  return /^gpt-(?:live-)?transcribe/u.test(model) ? { languages: [language] } : { language };
 }
 
 function isOpenAIReasoningRealtimeModel(model: string): boolean {

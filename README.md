@@ -50,6 +50,7 @@ The voice provider handles speech and turn-taking. Hermes owns the conversation,
 
 Good to know:
 
+- Voice runs in the Hermes Dashboard in your browser, not yet in Hermes Desktop or the Webapp. Hermes 1.0 deprecates the Dashboard but still ships it; Desktop support is the next priority.
 - Voice attaches to a saved chat. Hermes's plugin SDK can't reach an unsaved chat yet, and voice turns appear in the transcript when you reopen the conversation.
 - Tasks run one at a time by default.
 - If Hermes Agent itself restarts, work in progress is lost. Those tasks show as `unknown` instead of a guessed result.

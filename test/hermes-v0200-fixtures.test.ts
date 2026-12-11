@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { hermesApprovalCompatibility } from "../src/application/live-gateway/hermes-approval-compatibility.js";
 import type { HermesCapabilities } from "../src/application/live-gateway/ports/hermes-runs.port.js";
-import { HERMES_COMPATIBILITY } from "../src/hermes-compatibility.js";
 
 const fixtureRoot = new URL("./fixtures/hermes-agent-v0.20.0/", import.meta.url);
 
@@ -21,9 +20,6 @@ describe("Hermes Agent v0.20.0 API fixtures", () => {
       ociRevision: "3c27eb6234bf91b8ceee9e9071591b31e9b148cb",
       containerImage: "nousresearch/hermes-agent:v2026.8.3@sha256:16788311e2fa3035456bdc1bafb8ec2b1777db64ebf020af9bb7eb73c3712c9e",
     });
-    expect(provenance.hermesVersion).toBe(HERMES_COMPATIBILITY.testedVersion);
-    expect(provenance.releaseTag).toBe(HERMES_COMPATIBILITY.testedReleaseTag);
-    expect(provenance.containerImage).toBe(HERMES_COMPATIBILITY.testedImage);
   });
 
   it("pins every Hermes capability required by live task supervision", () => {

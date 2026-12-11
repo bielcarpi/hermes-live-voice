@@ -43,9 +43,10 @@ describe("config", () => {
       ownsTurnRouting: false,
     });
     expect(config.gemini.model).toBe("gemini-3.1-flash-live-preview");
+    expect(config.openai.model).toBe("gpt-realtime-2.1");
     expect(config.realtime.model).toBe(config.openai.model);
     expect(config.openai.turnDetection).toBe("server_vad");
-    expect(config.openai.inputTranscriptionModel).toBe("gpt-4o-mini-transcribe");
+    expect(config.openai.inputTranscriptionModel).toBe("gpt-transcribe");
     expect(config.openai.inputTranscriptionLanguage).toBeUndefined();
   });
 

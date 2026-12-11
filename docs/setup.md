@@ -86,10 +86,10 @@ OPENAI_API_KEY=... hermes-live setup --provider openai
 hermes-live setup --provider mock
 ```
 
-OpenAI Realtime uses `gpt-realtime-2` and automatic server VAD by default. Leave the microphone open for multiple turns. Set `OPENAI_REALTIME_TURN_DETECTION=disabled` only for manual turn submission, or `semantic_vad` for semantic turn detection. Explicit existing settings are preserved. Set
+OpenAI Realtime uses `gpt-realtime-2.1` and automatic server VAD by default. Leave the microphone open for multiple turns. Set `OPENAI_REALTIME_TURN_DETECTION=disabled` only for manual turn submission, or `semantic_vad` for semantic turn detection. Explicit existing settings are preserved. Set
 `OPENAI_REALTIME_MODEL=gpt-realtime-1.5` when you want the faster
 non-reasoning Realtime path. OpenAI user transcripts use
-`gpt-4o-mini-transcribe` by default. Set `OPENAI_REALTIME_INPUT_TRANSCRIPTION_LANGUAGE` to a two-letter language code when a known language needs a hint. Set `OPENAI_REALTIME_INPUT_TRANSCRIPTION_MODEL=disabled` to turn input transcription off.
+`gpt-transcribe` by default. Set `OPENAI_REALTIME_INPUT_TRANSCRIPTION_LANGUAGE` to a two-letter language code when a known language needs a hint. Set `OPENAI_REALTIME_INPUT_TRANSCRIPTION_MODEL=disabled` to turn input transcription off.
 
 Provider secrets can come from the process environment, an existing managed config, or `~/.hermes/.env`. Setup prompts without echoing missing values. The normal local install generates its internal Hermes bridge key automatically. Secret command-line flags are deliberately unsupported.
 
@@ -113,7 +113,7 @@ Common settings:
 | `HERMES_LIVE_PROVIDER` | `openai` unless setup preserves/detects another hosted provider | `openai`, `gemini`, `local`, or `mock` |
 | `HERMES_LIVE_LOCAL_URL` | `ws://127.0.0.1:8765/v1/realtime` | Hugging Face realtime endpoint |
 | `GEMINI_MODEL` | `gemini-3.1-flash-live-preview` | Gemini Live model |
-| `OPENAI_REALTIME_MODEL` | `gpt-realtime-2` | OpenAI Realtime model |
+| `OPENAI_REALTIME_MODEL` | `gpt-realtime-2.1` | OpenAI Realtime model |
 | `OPENAI_REALTIME_TURN_DETECTION` | `server_vad` | Automatic turns; `disabled` is manual submission |
 | `HERMES_LIVE_HOST` / `HERMES_LIVE_PORT` | `127.0.0.1` / first free port from `8788` | Gateway listener |
 | `HERMES_LIVE_AUTH_TOKEN` | unset | Required for network-accessible gateway binds |
@@ -121,7 +121,7 @@ Common settings:
 | `HERMES_LIVE_MAX_CONCURRENT_TASKS` | `3` | Bounded worker slots |
 | `HERMES_LIVE_MAX_QUEUED_TASKS` | `32` | Bounded pending work |
 | `HERMES_LIVE_TRUST_DECLARED_READ_ONLY` | `false` | Allow declared read-only work to share slots |
-| `OPENAI_REALTIME_INPUT_TRANSCRIPTION_MODEL` | `gpt-4o-mini-transcribe` | OpenAI user transcript model, or `disabled` |
+| `OPENAI_REALTIME_INPUT_TRANSCRIPTION_MODEL` | `gpt-transcribe` | OpenAI user transcript model, or `disabled` |
 | `OPENAI_REALTIME_INPUT_TRANSCRIPTION_LANGUAGE` | unset | Optional lowercase ISO-639-1 language hint |
 
 Use [.env.example](../.env.example) for containers and `hermes-live print-config` to inspect every resolved value with secrets redacted. `HERMES_LIVE_CONFIG_FILE` selects a different managed file.

@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-- Update the Gemini SDK to 3.6.1 and keep Gemini Live on the `v1beta` API, which SDK 3 no longer uses by default.
+## 1.3.1 - 2026-12-11
+
+Recommended for everyone, especially gateways reachable beyond localhost.
+
+- Update `ws` to 8.23.2, fixing a memory-exhaustion vulnerability (GHSA-37g9-w4hg-h9qr).
+- Move the OpenAI defaults to `gpt-realtime-2.1` and `gpt-transcribe`. OpenAI shuts down `gpt-4o-mini-transcribe` on 26 February 2027 and `gpt-realtime-2` on 1 June 2027. If you set `OPENAI_REALTIME_MODEL` or `OPENAI_REALTIME_INPUT_TRANSCRIPTION_MODEL` yourself, your choice is kept: change it before those dates.
+- Test against Hermes Agent 1.0.2 and stop `hermes-live doctor` warning about it.
+- Update the Gemini SDK to 3.7.0 and keep Gemini Live on the `v1beta` API, which SDK 3 no longer uses by default.
+
+Hermes 1.0 deprecates the web Dashboard that Live Voice runs in. It still ships and works in 1.0.2; support for Hermes Desktop is next.
+
+Validation: 771 tests, packed installation, and the Hermes v0.20.0 and v1.0.2 images pass. On a real Hermes 1.0.2, with a stand-in language model and mock voice, setup, the Dashboard voice bar, background tasks, reconnect, and stop all work. The new provider models were checked against official documentation, not with live audio; please [report](https://github.com/bielcarpi/hermes-live-voice/issues/new?template=bug_report.md) anything that sounds wrong.
 
 ## 1.3.0 - 2026-11-25
 
