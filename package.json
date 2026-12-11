@@ -127,7 +127,7 @@
     "prepack": "npm run check:dashboard-assets && npm run build"
   },
   "dependencies": {
-    "@google/genai": "3.7.0",
+    "@google/genai": "3.8.0",
     "ws": "8.23.2"
   },
   "devDependencies": {
