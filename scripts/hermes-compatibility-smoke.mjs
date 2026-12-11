@@ -55,7 +55,7 @@ try {
   await dockerExec(["cp", "-R", "/repo-plugin", "/opt/data/plugins/hermes-live"]);
   await dockerExec(["chmod", "-R", "a+rX", "/opt/data/plugins/hermes-live"]);
   await dockerExec(["hermes", "plugins", "enable", "hermes-live"]);
-  const pluginList = JSON.parse(await dockerExec(["hermes", "plugins", "list", "--json"]));
+  const pluginList = JSON.parse(await dockerExec(["hermes", "plugins", "list", "--json"], { stdoutOnly: true }));
   const plugin = pluginList.find((entry) => entry?.name === "hermes-live");
   if (!plugin) throw new Error("Hermes did not discover the bundled plugin.");
   if (plugin.status !== "enabled") throw new Error(`Hermes reported plugin status ${String(plugin.status)}.`);
@@ -67,9 +67,9 @@ try {
     [
       "import json",
       "from hermes_cli.web_server import _discover_dashboard_plugins",
-      "print(json.dumps(_discover_dashboard_plugins()))",
+      "print(json.dumps(_discover_dashboard_plugins(), default=list))",
     ].join(";"),
-  ]));
+  ], { stdoutOnly: true }));
   const dashboardPlugin = dashboardPlugins.find((entry) => entry?.name === "hermes-live");
   if (!dashboardPlugin) throw new Error("Hermes Dashboard did not discover the bundled plugin.");
   if (dashboardPlugin.version !== packageJson.version) {
@@ -165,8 +165,8 @@ function assertCapabilities(capabilities) {
   }
 }
 
-async function dockerExec(args) {
-  return await docker(["exec", container, ...args]);
+async function dockerExec(args, options) {
+  return await docker(["exec", container, ...args], options);
 }
 
 async function docker(args, options = {}) {
@@ -178,7 +178,9 @@ async function docker(args, options = {}) {
       timeout: options.timeout ?? 120_000,
     });
     const normalized = { code: 0, stdout: result.stdout, stderr: result.stderr };
-    return options.result ? normalized : `${result.stdout}${result.stderr}`;
+    if (options.result) return normalized;
+    // Hermes prints warnings on stderr, which would corrupt JSON output.
+    return options.stdoutOnly ? result.stdout : `${result.stdout}${result.stderr}`;
   } catch (error) {
     const normalized = {
       code: typeof error.code === "number" ? error.code : 1,
