@@ -87,7 +87,7 @@ OPENAI_API_KEY=... \
 hermes-live provider-smoke
 ```
 
-The default uses `gpt-realtime-2`, `marin`, PCM16, and automatic server VAD. Manual submission requires `OPENAI_REALTIME_TURN_DETECTION=disabled`. `gpt-realtime-1.5` remains available through `OPENAI_REALTIME_MODEL` when you want the faster non-reasoning Realtime path. Some OpenAI transport examples can lag the model guide, so record the exact accepted model in the receipt. Change model, voice, VAD, or G.711 settings only when the target account supports them.
+The default uses `gpt-realtime-2.1`, `marin`, PCM16, and automatic server VAD. Manual submission requires `OPENAI_REALTIME_TURN_DETECTION=disabled`. `gpt-realtime-1.5` remains available through `OPENAI_REALTIME_MODEL` when you want the faster non-reasoning Realtime path. Some OpenAI transport examples can lag the model guide, so record the exact accepted model in the receipt. Change model, voice, VAD, or G.711 settings only when the target account supports them.
 
 ## End-to-end release check
 

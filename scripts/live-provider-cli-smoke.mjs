@@ -71,7 +71,7 @@ try {
         HERMES_LIVE_PROVIDER: "openai",
         OPENAI_API_KEY: "test-openai-key",
         OPENAI_REALTIME_BASE_URL: `ws://127.0.0.1:${port}/v1/realtime`,
-        OPENAI_REALTIME_MODEL: "gpt-realtime-2",
+        OPENAI_REALTIME_MODEL: "gpt-realtime-2.1",
         HERMES_LIVE_PROVIDER_SMOKE_TIMEOUT_MS: "5000",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -98,7 +98,7 @@ try {
       continue;
     }
     const report = JSON.parse(stdout);
-    if (report.ok !== true || report.provider !== "openai" || report.model !== "gpt-realtime-2" || report.connected !== true) {
+    if (report.ok !== true || report.provider !== "openai" || report.model !== "gpt-realtime-2.1" || report.connected !== true) {
       throw new Error(`CLI provider smoke returned an invalid report:\n${stdout}`);
     }
     if (!observedSessionUpdate) {
@@ -117,7 +117,7 @@ try {
     if (observedAuthorization !== "Bearer test-openai-key") {
       throw new Error(`Unexpected authorization header: ${JSON.stringify(observedAuthorization)}.`);
     }
-    if (observedModel !== "gpt-realtime-2") {
+    if (observedModel !== "gpt-realtime-2.1") {
       throw new Error(`Unexpected OpenAI model query: ${JSON.stringify(observedModel)}.`);
     }
     if (!/^[a-f0-9]{64}$/.test(observedSafetyIdentifier)) {
