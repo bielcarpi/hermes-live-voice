@@ -46,6 +46,8 @@ hermes dashboard
 
 Open **Chat**, select a saved conversation in Hermes’s native list, and press **Start voice**. Hermes owns the conversation list, terminal transcript, input, navigation, and theme. The plugin contributes only voice controls and a collapsed task panel through the documented `chat:top` slot, with `tab.hidden: true` and Hermes’s own `Card`, `Button`, and `Badge` components. It ships no separate chat page or stylesheet.
 
+Hermes 1.0 deprecates `hermes dashboard` in favor of Hermes Desktop and the Webapp. The integration is tested on Hermes 1.0.2, where the Dashboard still ships; it does not run in Desktop or the Webapp yet.
+
 The Dashboard integration requires Hermes Agent 0.20.0+ with `registerSlot`, authenticated `fetchJSON`, and `buildWsUrl`. Update Hermes if those helpers are missing. The old `/live-voice` URL links to native Chat.
 
 The web Dashboard does not expose its current unsaved PTY session through the plugin SDK. Select a saved conversation in Hermes’s list before starting voice; the plugin attaches to the documented `/chat?resume=<id>` target. It detaches when that route changes. Reconnect explicitly to enable voice for the newly selected chat. Background work continues.

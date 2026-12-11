@@ -4,6 +4,7 @@ Hermes Live Voice has one purpose: talk to Hermes while background work continue
 
 ## Current priorities
 
+- Move the voice controls to the Hermes Desktop plugin SDK. Hermes 1.0 deprecates the Dashboard they run in today.
 - Make the recommended setup lead directly to a successful Dashboard conversation.
 - Qualify continuous input, acoustic interruption, spoken completion, reconnect, and full result retrieval with a real provider and Hermes worker.
 - Record a short real workflow demo and test setup with first-time users.
@@ -17,6 +18,6 @@ Managed Linux local voice and interactive approvals remain secondary to the ever
 
 ## Scope
 
-The project stays a self-hosted Hermes Dashboard integration with a shared browser SDK and advanced text terminal. It does not add a second Dashboard, hosted accounts/billing, multi-node task infrastructure, or automatic retries of ambiguous work.
+The project stays a self-hosted Hermes integration with a shared browser SDK and advanced text terminal. It does not add a second Dashboard, hosted accounts/billing, multi-node task infrastructure, or automatic retries of ambiguous work.
 
 Open a focused [feature request](https://github.com/bielcarpi/hermes-live-voice/issues/new?template=feature_request.md) before starting a large change.
