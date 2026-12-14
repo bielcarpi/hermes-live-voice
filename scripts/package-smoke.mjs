@@ -234,7 +234,7 @@ try {
         "const required = ['startServer','loadConfig','assertRuntimeConfig','assertHermesApiConfig','assertRealtimeProviderConfig','assertGatewayExposureConfig','realtimeProviderConfigured','buildReadinessReport','runLiveProviderSmoke','HermesClient','HuggingFaceRealtimeAdapter','OpenAIRealtimeAdapter','GeminiLiveAdapter','parseClientMessage','parseHermesVersion','classifyHermesVersion'];",
         "const missing = required.filter((name) => typeof m[name] !== 'function');",
         "if (missing.length) { console.error('Missing exports: ' + missing.join(',')); process.exit(1); }",
-        "if (m.HERMES_COMPATIBILITY?.testedVersion !== '1.0.2') { console.error('Missing compatibility metadata'); process.exit(1); }",
+        "if (m.HERMES_COMPATIBILITY?.testedVersion !== '1.0.4') { console.error('Missing compatibility metadata'); process.exit(1); }",
       ].join(" "),
     ],
     {

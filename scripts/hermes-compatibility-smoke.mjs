@@ -79,6 +79,28 @@ try {
     throw new Error("Hermes Dashboard rejected the Live Voice chat slot or backend.");
   }
 
+  // Hermes Desktop and the Webapp load the plugin from desktop/plugin.js (checked from v1.0.4).
+  const desktopHalf = (await dockerExec([
+    "python", "-c",
+    [
+      "import json, tempfile",
+      "from pathlib import Path",
+      "try:",
+      "    from hermes_cli.desktop_plugin_halves import materialize_desktop_half, read_package_marker",
+      "except ModuleNotFoundError:",
+      "    print('absent')",
+      "    raise SystemExit",
+      "root = Path(tempfile.mkdtemp())",
+      "copied = materialize_desktop_half(Path('/opt/data/plugins/hermes-live'), root, 'hermes-live')",
+      "assert copied and (copied / 'plugin.js').is_file(), 'Desktop half was not copied'",
+      "assert read_package_marker(copied), 'Desktop half has no package marker'",
+      "print('copied')",
+    ].join("\n"),
+  ], { stdoutOnly: true })).trim();
+  if (desktopHalf !== "copied" && compareVersions(version, "1.0.4") >= 0) {
+    throw new Error(`Hermes v${version} did not load the Desktop half: ${desktopHalf}.`);
+  }
+
   const authModule = (await dockerExec([
     "python", "-c",
     [
@@ -99,7 +121,7 @@ try {
   ])).trim();
 
   console.log(
-    `Hermes compatibility smoke ok: Agent v${version}, current capabilities, agent/Dashboard plugin v${plugin.version}, and auth helpers in ${authModule}.`,
+    `Hermes compatibility smoke ok: Agent v${version}, current capabilities, agent/Dashboard${desktopHalf === "copied" ? "/Desktop" : ""} plugin v${plugin.version}, and auth helpers in ${authModule}.`,
   );
 } catch (error) {
   if (containerStarted) {
