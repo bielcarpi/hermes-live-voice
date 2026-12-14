@@ -51,7 +51,7 @@ try {
     "assets/architecture.svg",
     "assets/banner.svg",
     "assets/huggingface-realtime-entry.py",
-    "assets/live-voice-dashboard.jpg",
+    "assets/live-voice-desktop.jpg",
     "dist/index.js",
     "dist/cli.js",
     "clients/browser/hermes-live-client.js",
@@ -77,6 +77,7 @@ try {
     "plugins/hermes-live/dashboard/dist/index.js",
     "plugins/hermes-live/dashboard/dist/hermes-live-client.js",
     "plugins/hermes-live/dashboard/dist/mic-worklet.js",
+    "plugins/hermes-live/desktop/plugin.js",
   ];
 
   const missing = required.filter((file) => !files.has(file));
@@ -151,7 +152,7 @@ try {
     !help.stdout.includes("service") ||
     !help.stdout.includes("provider-smoke") ||
     !help.stdout.includes("launch-check") ||
-    !help.stdout.includes("hermes dashboard") ||
+    !help.stdout.includes("Hermes Market") ||
     !help.stdout.includes("setup --help") ||
     help.stdout.includes("Required environment:") ||
     help.stdout.includes("HERMES_AGENT_API_SERVER_KEY")
@@ -200,6 +201,7 @@ try {
     "dashboard/manifest.json",
     "dashboard/plugin_api.py",
     "dashboard/dist/index.js",
+    "desktop/plugin.js",
   ]) {
     if (!existsSync(join(hermesPluginsDir, "hermes-live", relative))) {
       throw new Error(`Installed CLI plugin install did not write ${relative}.`);
@@ -232,7 +234,7 @@ try {
         "const required = ['startServer','loadConfig','assertRuntimeConfig','assertHermesApiConfig','assertRealtimeProviderConfig','assertGatewayExposureConfig','realtimeProviderConfigured','buildReadinessReport','runLiveProviderSmoke','HermesClient','HuggingFaceRealtimeAdapter','OpenAIRealtimeAdapter','GeminiLiveAdapter','parseClientMessage','parseHermesVersion','classifyHermesVersion'];",
         "const missing = required.filter((name) => typeof m[name] !== 'function');",
         "if (missing.length) { console.error('Missing exports: ' + missing.join(',')); process.exit(1); }",
-        "if (m.HERMES_COMPATIBILITY?.testedVersion !== '1.0.2') { console.error('Missing compatibility metadata'); process.exit(1); }",
+        "if (m.HERMES_COMPATIBILITY?.testedVersion !== '1.0.4') { console.error('Missing compatibility metadata'); process.exit(1); }",
       ].join(" "),
     ],
     {

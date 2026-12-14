@@ -6,11 +6,11 @@
 [![npm](https://img.shields.io/npm/v/hermes-live-voice)](https://www.npmjs.com/package/hermes-live-voice)
 [![Stars](https://img.shields.io/github/stars/bielcarpi/hermes-live-voice?style=flat)](https://github.com/bielcarpi/hermes-live-voice/stargazers)
 
-![Live Voice inside Hermes Chat](assets/live-voice-dashboard.jpg)
+![Live Voice in Hermes Desktop, listening while a background task runs](assets/live-voice-desktop.jpg)
 
-Most voice assistants go quiet while the agent works. Hermes Live Voice hands long work to Hermes in the background so the conversation keeps going. When a task finishes, you hear about it and the result is waiting in Chat.
+Most voice assistants go quiet while the agent works. Hermes Live Voice hands long work to Hermes in the background so the conversation keeps going. When a task finishes, you hear about it and the result is waiting in the chat.
 
-- **Built into Hermes.** A voice bar in the Hermes Dashboard's own Chat, not a separate app.
+- **Built into Hermes.** One button in Hermes Desktop's own composer, not a separate app.
 - **A real conversation.** It listens continuously. Talk over it to interrupt, or pause the microphone.
 - **Background tasks.** Delegate by voice, follow progress, and hear when work is done. Tasks and results survive voice disconnects and gateway restarts.
 - **Your choice of voice.** OpenAI Realtime, Gemini Live, or local speech on Apple Silicon.
@@ -18,21 +18,20 @@ Most voice assistants go quiet while the agent works. Hermes Live Voice hands lo
 
 ## Quick start
 
-You need Hermes Agent 0.20.0+, Node.js 20+, and an OpenAI API key with Realtime access. For Gemini or local voice, see [Pick a voice](#pick-a-voice).
+You need Hermes Agent 1.0.4+ (Desktop or the Webapp), Node.js 20+, and an OpenAI API key with Realtime access. For Gemini or local voice, see [Pick a voice](#pick-a-voice).
 
 ```sh
 npm install --global hermes-live-voice
 hermes-live setup
-hermes dashboard
 ```
 
-Setup asks for your key, installs the Dashboard plugin, and starts the gateway.
+Setup asks for your key, installs the Hermes plugin, and starts the gateway.
 
-Open **Chat**, select a conversation, press **Start voice**, and talk. Try:
+Open Hermes Desktop (or run `hermes webapp`), go to **Hermes Market → Plugins**, and turn on **Live Voice**. Open a chat, press the **Live Voice** button (⚡) in the composer, and talk. Try:
 
 > Run the tests in the background. While that runs, help me plan the release.
 
-Open **Tasks** to see progress and results. Ending voice doesn't stop the work; **Stop task** does.
+Open **Tasks** above the composer to see progress and results. Ending voice doesn't stop the work; **Stop** does.
 
 ## Pick a voice
 
@@ -50,8 +49,8 @@ The voice provider handles speech and turn-taking. Hermes owns the conversation,
 
 Good to know:
 
-- Voice runs in the Hermes Dashboard in your browser, not yet in Hermes Desktop or the Webapp. Hermes 1.0 deprecates the Dashboard but still ships it; Desktop support is the next priority.
-- Voice attaches to a saved chat. Hermes's plugin SDK can't reach an unsaved chat yet, and voice turns appear in the transcript when you reopen the conversation.
+- Voice runs in Hermes Desktop and the Webapp. On older Hermes releases that still ship `hermes dashboard`, the same controls appear in Dashboard Chat.
+- Voice attaches to a chat that already has a message. Voice turns are saved to that chat.
 - Tasks run one at a time by default.
 - If Hermes Agent itself restarts, work in progress is lost. Those tasks show as `unknown` instead of a guessed result.
 - Tasks that need approval are stopped, never auto-approved.
@@ -66,7 +65,7 @@ hermes-live doctor        # diagnose and print the fix
 hermes-live launch-check  # check plugin, gateway, provider, and Hermes worker
 ```
 
-To update, reinstall the package, run `hermes-live upgrade`, and restart Hermes Dashboard. Your provider settings are kept. [Setup and operations](docs/setup.md) covers services, Docker, remote endpoints, and support bundles.
+To update, reinstall the package, run `hermes-live upgrade`, and restart Hermes. Your provider settings are kept. [Setup and operations](docs/setup.md) covers services, Docker, remote endpoints, and support bundles.
 
 ## Contributing
 

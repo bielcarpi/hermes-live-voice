@@ -144,6 +144,23 @@ describe("TaskSupervisor", () => {
     await supervisor.close();
   });
 
+  it("hides each started worker session from Hermes chat lists without depending on it", async () => {
+    const store = new MemoryTaskStore();
+    const hermes = new HermesHarness();
+    hermes.hideBehavior = async () => {
+      throw new Error("Hermes 0.20 does not support hidden sessions");
+    };
+    const supervisor = new TaskSupervisor({ store, hermes });
+    await supervisor.initialize();
+    supervisor.registerOwner("alice", "owner-key");
+
+    const receipt = await supervisor.submit({ ownerIdentity: "alice", sessionKey: "owner-key", input: "Summarise the logs" });
+
+    await waitFor(async () => (await store.load(receipt.taskId))?.status === "running");
+    expect(hermes.hiddenSessions).toEqual([`hermes-live:task:${receipt.taskId}`]);
+    await supervisor.close();
+  });
+
   it("never loses a confirmed Hermes run ID when the first post-accept state write fails", async () => {
     const store = new FailOnceAcceptedRunStore();
     const hermes = new HermesHarness();
@@ -1388,6 +1405,8 @@ class StopBeforeRequeueStore extends MemoryTaskStore {
 class HermesHarness implements HermesRunsPort {
   readonly baseUrl = "http://hermes.test";
   readonly startCalls: StartRunParams[] = [];
+  readonly hiddenSessions: string[] = [];
+  hideBehavior?: (sessionId: string) => Promise<void>;
   readonly getCalls: string[] = [];
   readonly stopCalls: string[] = [];
   readonly streamCalls: string[] = [];
@@ -1420,6 +1439,11 @@ class HermesHarness implements HermesRunsPort {
 
   async assertRunsSupported(_signal?: AbortSignal): Promise<HermesCapabilities> {
     return this.capabilities();
+  }
+
+  async hideSession(sessionId: string): Promise<void> {
+    this.hiddenSessions.push(sessionId);
+    await this.hideBehavior?.(sessionId);
   }
 
   async startRun(params: StartRunParams, signal?: AbortSignal): Promise<StartRunResult> {

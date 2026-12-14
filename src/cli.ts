@@ -299,7 +299,7 @@ Actions:
   if (command === "plugin") {
     return `hermes-live plugin <status|install|path> [options]
 
-Inspect or install the bundled Hermes Dashboard plugin.
+Inspect or install the bundled Hermes plugin (Desktop, Webapp, and Dashboard).
 
 Options:
   --dir <path>  Override the Hermes plugins directory
@@ -359,7 +359,7 @@ function printHelp(): void {
 
 Quick start:
   hermes-live setup
-  hermes dashboard          Open Chat, select a saved chat, then Start voice
+  Hermes Desktop/Webapp     Turn on Live Voice in Hermes Market → Plugins, then press it in a chat
 
 Everyday commands:
   hermes-live setup         Configure, verify, and start everything
@@ -385,7 +385,7 @@ Advanced:
   hermes-live plugin <status|install|path>
 
 Setup manages the normal local Hermes bridge, its private credential, the
-Dashboard plugin, and user services automatically. It prompts only for a
+Hermes plugin, and user services automatically. It prompts only for a
 hosted voice-provider key when one is needed. Run \`hermes-live setup --help\`
 for deployment flags or see https://github.com/bielcarpi/hermes-live-voice.
 `);

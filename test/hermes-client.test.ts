@@ -23,6 +23,19 @@ describe("HermesClient", () => {
     );
   });
 
+  it("hides a worker session with an authenticated PATCH", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ object: "hermes.session", session: { id: "hermes-live:task:task_1", hidden: true } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await hermesClient().hideSession("hermes-live:task:task_1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8642/api/sessions/hermes-live%3Atask%3Atask_1",
+      expect.objectContaining({ method: "PATCH", headers: expect.objectContaining({ authorization: "Bearer hermes-secret" }) }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ hidden: true });
+  });
+
   it("sends runs with the Hermes session key header when authenticated", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ run_id: "run_123", status: "queued" }));
     vi.stubGlobal("fetch", fetchMock);

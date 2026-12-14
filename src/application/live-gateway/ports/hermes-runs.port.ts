@@ -149,6 +149,8 @@ export interface HermesRunsPort {
     message: string,
     options?: { signal?: AbortSignal; sessionKey?: string; instructions?: string },
   ): Promise<HermesSessionChatResult>;
+  /** Keeps a task's worker session out of Hermes chat lists. Best effort: older Hermes may refuse. */
+  hideSession?(sessionId: string, signal?: AbortSignal): Promise<void>;
   startRun(params: StartRunParams, signal?: AbortSignal): Promise<StartRunResult>;
   getRun(runId: string, options?: AbortSignal | HermesRequestOptions): Promise<HermesRunSnapshot>;
   stopRun(runId: string, options?: AbortSignal | HermesRequestOptions): Promise<{ run_id: string; status: "stopping" }>;

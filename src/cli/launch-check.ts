@@ -168,7 +168,7 @@ export function launchCheckHelp(): string {
 Check the installed plugin, gateway, voice-provider connection, and one bounded
 Hermes worker. These checks run separately; they do not test browser audio.
 
-Mock mode is rejected. Test Start voice in Hermes Chat after this passes.`;
+Mock mode is rejected. Test Live Voice in a Hermes chat after this passes.`;
 }
 
 async function checkedPlugin(
@@ -176,7 +176,7 @@ async function checkedPlugin(
 ): Promise<LaunchCheckReport["plugin"]> {
   const status = await (dependencies.pluginStatus ?? pluginInstallStatus)();
   if (!status.installed || !status.manifestFound) {
-    throw new Error("The Hermes Dashboard Live Voice plugin is not installed. Run `hermes-live setup`.");
+    throw new Error("The Hermes Live Voice plugin is not installed. Run `hermes-live setup`.");
   }
   const version = await (dependencies.pluginVersion ?? readInstalledPluginVersion)(status.target);
   if (version !== PACKAGE_VERSION) {
@@ -257,7 +257,7 @@ function printLaunchCheckReport(report: LaunchCheckReport): void {
   console.log(`  Voice provider: ${report.provider} ${report.providerSession.model}`);
   console.log(`  Hermes worker: completed ${report.worker.runId}`);
   console.log(`  Gateway: ${report.gateway.url}`);
-  console.log(`  Dashboard plugin: v${report.plugin.version}`);
+  console.log(`  Hermes plugin: v${report.plugin.version}`);
 }
 
 function positiveTimeout(value: string, argument: string): number {

@@ -7,10 +7,11 @@ Run:
 ```sh
 npm install --global hermes-live-voice
 hermes-live setup
-hermes dashboard
 ```
 
-Setup enables Hermes' private API bridge, creates a bridge credential when needed, installs the Dashboard plugin, checks both runtimes, and starts the user services. It preserves an existing provider selection, otherwise uses an available OpenAI/Gemini key or defaults to OpenAI. Local models require an explicit `--provider local`. Existing custom or remote Hermes API endpoints are never reconfigured.
+Then turn on **Live Voice** in Hermes Desktop or the Webapp under **Hermes Market → Plugins**. Hermes keeps new Desktop plugins off until you enable them.
+
+Setup enables Hermes' private API bridge, creates a bridge credential when needed, installs the Hermes plugin, checks both runtimes, and starts the user services. It preserves an existing provider selection, otherwise uses an available OpenAI/Gemini key or defaults to OpenAI. Local models require an explicit `--provider local`. Existing custom or remote Hermes API endpoints are never reconfigured.
 
 If activation fails, run:
 
@@ -21,7 +22,7 @@ hermes-live doctor --provider-smoke
 
 Both commands suppress credentials and print the next concrete fix.
 
-`hermes-live launch-check` checks the plugin, gateway, provider connection, and a bounded Hermes worker separately. It rejects mock mode. Follow it with a Dashboard conversation to verify microphone capture, playback, interruption, and completion notices.
+`hermes-live launch-check` checks the plugin, gateway, provider connection, and a bounded Hermes worker separately. It rejects mock mode. Follow it with a voice conversation in Hermes to verify microphone capture, playback, interruption, and completion notices.
 
 To create a support bundle, run `hermes-live diagnostics`. The private JSON file excludes logs, prompts, task results, audio, and secret values.
 

@@ -661,6 +661,13 @@ export class TaskSupervisor implements TaskSupervisorPort {
       await this.handleDispatchStartFailure(task, error);
       return;
     }
+    // Hermes created the worker session with the run. Without this, every voice
+    // task becomes its own chat in Hermes Desktop's sidebar.
+    if (this.hermes.hideSession) {
+      this.trackBackground(
+        this.hermes.hideSession(task.hermesSessionId, this.abortController.signal).catch(() => undefined),
+      );
+    }
     // A valid run ID is now known. Errors below are task-state/runtime errors,
     // never ambiguous POST outcomes, and must not discard that exact identity.
     await this.activateAcceptedRun(task.taskId, started.runId);
