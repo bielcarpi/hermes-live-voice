@@ -10,7 +10,9 @@ import { build } from "esbuild";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const target = "plugins/hermes-live/desktop/plugin.js";
 const checkOnly = process.argv.includes("--check");
-const worklet = await readFile(resolve(root, "clients/browser/mic-worklet.js"), "utf8");
+// Git may check files out with CRLF (Windows); the bundle is always built and compared with LF.
+const lf = (text) => text.replace(/\r\n/gu, "\n");
+const worklet = lf(await readFile(resolve(root, "clients/browser/mic-worklet.js"), "utf8"));
 
 const result = await build({
   absWorkingDir: root,
@@ -39,7 +41,7 @@ if (unexpected.length || /\bimport\s*\(/u.test(expected)) {
   process.exit(1);
 }
 
-const actual = await readFile(resolve(root, target), "utf8").catch(() => undefined);
+const actual = await readFile(resolve(root, target), "utf8").then(lf, () => undefined);
 if (actual === expected) {
   if (checkOnly) console.log(`Desktop plugin bundle is current: ${target}`);
 } else if (checkOnly) {
