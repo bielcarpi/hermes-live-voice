@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-15
+
+Live Voice now runs in Hermes Desktop and the Webapp.
+
+- A **Live Voice** button sits in Hermes's own composer. Turn the plugin on in **Hermes Market → Plugins**, open a chat, and press it. A strip above the composer shows the voice state, interrupt, mute, and your tasks with stop, mark read, and full results. Switching chats ends voice for the old chat; background tasks keep running.
+- The plugin is one file, `plugins/hermes-live/desktop/plugin.js`, that imports only the Hermes plugin SDK and React, as Hermes requires. It uses the same authenticated relay as the Dashboard: Desktop's one-use native grant, or the Webapp's single-use socket ticket.
+- Voice tasks no longer fill the Hermes chat list. Each task still runs in its own Hermes session, but the gateway now hides it; results stay in the task strip.
+- The microphone notice says what to do when access is blocked, missing, or in use.
+- Test against Hermes Agent 1.0.4, and check that Hermes copies the Desktop half of the plugin.
+- The Dashboard controls still work on Hermes releases that ship `hermes dashboard`.
+
+Run `npm install --global hermes-live-voice`, then `hermes-live upgrade`, and restart Hermes. Then turn on Live Voice in Hermes Market → Plugins.
+
+Validation: 782 tests, including the shipped Desktop bundle loaded against a fake plugin SDK, plus the Hermes v0.20.0, v1.0.2, and v1.0.4 images. In a real Hermes 1.0.4 Webapp, with a stand-in language model and a stand-in voice model that speaks real audio: plugin install and enable, start and end voice, spoken greeting playback, a voice-started background task through Hermes with its spoken completion, stop, mark read, full result, chat switching, offline gateway, and blocked microphone. Native Electron Desktop and hosted provider audio were not tested for this release; please [report](https://github.com/bielcarpi/hermes-live-voice/issues/new?template=bug_report.md) anything that doesn't work.
+
 ## 1.3.1 - 2026-12-11
 
 Recommended for everyone, especially gateways reachable beyond localhost.
