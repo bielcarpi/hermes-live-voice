@@ -182,6 +182,15 @@ export class HermesClient implements HermesRunsPort {
     return parseHermesSessionSummary(response.session, sessionId);
   }
 
+  async hideSession(sessionId: string, signal?: AbortSignal): Promise<void> {
+    requireHermesSessionId(sessionId);
+    await this.requestJson<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ hidden: true }),
+      ...signalInit(signal),
+    });
+  }
+
   async getSessionHistory(sessionId: string, signal?: AbortSignal): Promise<HermesSessionHistory> {
     requireHermesSessionId(sessionId);
     const response = await this.requestJson<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
