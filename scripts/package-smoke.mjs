@@ -51,7 +51,7 @@ try {
     "assets/architecture.svg",
     "assets/banner.svg",
     "assets/huggingface-realtime-entry.py",
-    "assets/live-voice-dashboard.jpg",
+    "assets/live-voice-desktop.jpg",
     "dist/index.js",
     "dist/cli.js",
     "clients/browser/hermes-live-client.js",
@@ -152,7 +152,7 @@ try {
     !help.stdout.includes("service") ||
     !help.stdout.includes("provider-smoke") ||
     !help.stdout.includes("launch-check") ||
-    !help.stdout.includes("hermes dashboard") ||
+    !help.stdout.includes("Hermes Market") ||
     !help.stdout.includes("setup --help") ||
     help.stdout.includes("Required environment:") ||
     help.stdout.includes("HERMES_AGENT_API_SERVER_KEY")

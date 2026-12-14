@@ -1,6 +1,6 @@
 # UI Integration
 
-Hermes Live Voice is a gateway and protocol, not one fixed application. The bundled controls inside Hermes Dashboard Chat are the supported browser surface; `hermes-live-voice/browser` is the integration API for community/custom UIs; `hermes-live terminal` is the remote/headless text surface.
+Hermes Live Voice is a gateway and protocol, not one fixed application. The bundled controls inside Hermes Desktop, the Webapp, and the older Dashboard are the supported surfaces; `hermes-live-voice/browser` is the integration API for community/custom UIs; `hermes-live terminal` is the remote/headless text surface.
 
 This documents compatibility with Hermes Agent and community projects, not endorsement by their maintainers.
 
@@ -8,7 +8,8 @@ This documents compatibility with Hermes Agent and community projects, not endor
 
 | Surface | Support | Purpose |
 | --- | --- | --- |
-| Hermes Dashboard + Live Voice plugin | First-class | Voice for the conversation selected in native Chat, browser audio, durable task inbox, reconnect, notifications, interruption, and exact stop. |
+| Hermes Desktop and Webapp + Live Voice plugin | First-class | Voice for the focused chat, browser audio, durable task inbox, notifications, interruption, and exact stop, from Hermes's own composer. |
+| Hermes Dashboard + Live Voice plugin | Supported on releases that still ship it | The same controls above native Dashboard Chat. |
 | `hermes-live-voice/browser` | First-class integration API | Vanilla, React, Vue, Svelte, Electron, or mobile-web clients. |
 | `hermes-live terminal` | First-class text control | SSH/headless task supervision, retained results, interruption, and exact stop. |
 
@@ -34,27 +35,30 @@ Native Zod 4 schemas and errors have a different API. Updating the Zod package
 does not change Hermes Live v1's exported schemas to that API. See Zod's
 [versioning guide](https://zod.dev/v4/versioning) for its compatibility subpaths.
 
-## Hermes Dashboard
+## Hermes Desktop And Webapp
 
-Install the package, activate Live Voice, and start Dashboard:
+Install the package and activate Live Voice:
 
 ```sh
 npm install --global hermes-live-voice
 hermes-live setup
-hermes dashboard
 ```
 
-Open **Chat**, select a saved conversation in Hermes’s native list, and press **Start voice**. Hermes owns the conversation list, terminal transcript, input, navigation, and theme. The plugin contributes only voice controls and a collapsed task panel through the documented `chat:top` slot, with `tab.hidden: true` and Hermes’s own `Card`, `Button`, and `Badge` components. It ships no separate chat page or stylesheet.
+Then open Hermes Desktop or the Webapp (`hermes webapp`), go to **Hermes Market → Plugins** (**Capabilities → Plugins** in the classic layout), and turn on **Live Voice**. Hermes keeps every Desktop plugin off until you enable it.
 
-Hermes 1.0 deprecates `hermes dashboard` in favor of Hermes Desktop and the Webapp. The integration is tested on Hermes 1.0.2, where the Dashboard still ships; it does not run in Desktop or the Webapp yet.
+Open a chat that has at least one message and press the **Live Voice** button (lightning icon) in the composer. A strip above the composer shows the voice state, **Interrupt**, **Mute**, and a task list with **Stop**, **Mark read**, and full results. Switching chats ends voice for the previous chat; background tasks keep running. Hermes owns the chat list, transcript, input, and theme. The plugin adds only that button and strip, built from the SDK's own components.
 
-The Dashboard integration requires Hermes Agent 0.20.0+ with `registerSlot`, authenticated `fetchJSON`, and `buildWsUrl`. Update Hermes if those helpers are missing. The old `/live-voice` URL links to native Chat.
+The plugin is `plugins/hermes-live/desktop/plugin.js`, a single ES module that imports only `@hermes/plugin-sdk` and React, as Hermes requires. `npm run build:desktop-plugin` builds it from `clients/desktop/` and the browser client. Hermes copies it from the agent plugin folder into its Desktop plugin folder on its own.
 
-The web Dashboard does not expose its current unsaved PTY session through the plugin SDK. Select a saved conversation in Hermes’s list before starting voice; the plugin attaches to the documented `/chat?resume=<id>` target. It detaches when that route changes. Reconnect explicitly to enable voice for the newly selected chat. Background work continues.
+The socket goes through the same authenticated `/api/plugins/hermes-live/live` relay as the Dashboard. Desktop signs it with a one-use native grant and the Webapp with a single-use subprotocol ticket; a remote backend without either falls back to the backend's own WebSocket URL. Provider keys and the gateway bearer stay on the server. Tested on Hermes 1.0.4.
 
-Voice turns handled by Hermes are persisted in its conversation history. The web Dashboard’s embedded TUI does not expose a plugin API for streaming external turns into its terminal; reopen the conversation to load them. The plugin does not rebuild a transcript or inject text into the PTY. Full native streaming integration would require a new Hermes extension point.
+Each voice task runs in its own Hermes session. The gateway hides those sessions so they do not fill the chat list; results stay in the task strip.
 
-The backend provides authenticated `/status` and `/live` routes and relays the gateway connection. Provider keys and the gateway bearer remain server-side. Browser code uses only the host’s authenticated SDK helpers.
+## Hermes Dashboard
+
+On a Hermes release that still ships the Dashboard and has no Desktop plugins, start `hermes dashboard`, open **Chat**, select a saved conversation, and press **Start voice**. The plugin adds voice controls and a collapsed task panel through the `chat:top` slot, with `tab.hidden: true` and Hermes's own `Card`, `Button`, and `Badge` components. It requires Hermes Agent 0.20.0+ with `registerSlot`, authenticated `fetchJSON`, and `buildWsUrl`.
+
+The Dashboard does not expose its unsaved PTY session to plugins, so select a saved conversation first; the plugin attaches to `/chat?resume=<id>` and detaches when that route changes. Voice turns are saved in the conversation history; reopen the conversation to see them in the embedded terminal.
 
 ## Custom Or Community Browser UI
 

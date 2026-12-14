@@ -1,16 +1,15 @@
 # Hermes Live Voice is installed
 
-The plugin adds **Live Voice** controls to Dashboard Chat, status tool, slash command, and authenticated browser relay. The matching npm package runs the companion gateway.
+The plugin adds a **Live Voice** button to the Hermes Desktop and Webapp composer (and to Dashboard Chat on older Hermes), a status tool, a slash command, and an authenticated browser relay. The matching npm package runs the companion gateway.
 
 For the normal setup:
 
 ```sh
 npm install --global hermes-live-voice
 hermes-live setup
-hermes dashboard
 ```
 
-Open **Chat**, select a saved conversation in Hermes’s list, and press **Start voice**. Expand **Tasks** to inspect background work and retained results.
+In Hermes Desktop or the Webapp, turn on **Live Voice** under **Hermes Market → Plugins**. Open a chat, press the **Live Voice** button in the composer, and talk. Open **Tasks** above the composer to inspect background work and retained results.
 
 Setup defaults to OpenAI, detects an available hosted key, and keeps an existing provider choice. Local voice requires `hermes-live setup --provider local`; on Apple Silicon that installation downloads Python and models.
 
