@@ -77,6 +77,7 @@ try {
     "plugins/hermes-live/dashboard/dist/index.js",
     "plugins/hermes-live/dashboard/dist/hermes-live-client.js",
     "plugins/hermes-live/dashboard/dist/mic-worklet.js",
+    "plugins/hermes-live/desktop/plugin.js",
   ];
 
   const missing = required.filter((file) => !files.has(file));
@@ -200,6 +201,7 @@ try {
     "dashboard/manifest.json",
     "dashboard/plugin_api.py",
     "dashboard/dist/index.js",
+    "desktop/plugin.js",
   ]) {
     if (!existsSync(join(hermesPluginsDir, "hermes-live", relative))) {
       throw new Error(`Installed CLI plugin install did not write ${relative}.`);

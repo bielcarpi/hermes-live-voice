@@ -103,6 +103,7 @@
     "check:cli-client": "node scripts/cli-client-smoke.mjs",
     "check:dashboard-assets": "node scripts/sync-dashboard-assets.mjs --check",
     "check:dashboard-plugin": "node --check plugins/hermes-live/dashboard/dist/index.js && python3 scripts/dashboard-plugin-smoke.py",
+    "check:desktop-plugin": "node scripts/build-desktop-plugin.mjs --check",
     "check:gateway": "node scripts/gateway-smoke.mjs",
     "check:gateway:local": "npm run build && node scripts/gateway-smoke.mjs --live-provider local",
     "check:hermes-compatibility": "node scripts/hermes-compatibility-smoke.mjs",
@@ -123,8 +124,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "sync:dashboard-assets": "node scripts/sync-dashboard-assets.mjs",
-    "verify": "npm run typecheck && npm run check:scripts && npm run check:docs && npm run check:release-notes && npm run check:workflow-pins && npm run check:browser-client && npm run check:dashboard-assets && npm run check:dashboard-plugin && npm run check:plugin && npm run check:plugin-local && npm run check:plugin-index-entry && npm run check:local-runtime && npm test && npm run build && npm run check:live-provider-cli && npm run check:cli-check && npm run check:cli-client && npm run check:gateway && npm run check:package",
-    "prepack": "npm run check:dashboard-assets && npm run build"
+    "build:desktop-plugin": "node scripts/build-desktop-plugin.mjs",
+    "verify": "npm run typecheck && npm run check:scripts && npm run check:docs && npm run check:release-notes && npm run check:workflow-pins && npm run check:browser-client && npm run check:dashboard-assets && npm run check:dashboard-plugin && npm run check:desktop-plugin && npm run check:plugin && npm run check:plugin-local && npm run check:plugin-index-entry && npm run check:local-runtime && npm test && npm run build && npm run check:live-provider-cli && npm run check:cli-check && npm run check:cli-client && npm run check:gateway && npm run check:package",
+    "prepack": "npm run check:dashboard-assets && npm run check:desktop-plugin && npm run build"
   },
   "dependencies": {
     "@google/genai": "3.7.0",
@@ -133,6 +135,7 @@
   "devDependencies": {
     "@types/node": "^22.20.3",
     "@types/ws": "^8.18.1",
+    "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -141,7 +144,7 @@
     "vitest": "^5.0.3"
   },
   "overrides": {
-    "esbuild": "^0.28.1"
+    "esbuild": "$esbuild"
   },
   "peerDependencies": {
     "zod": "^3.25.76 || ^4.6.6"

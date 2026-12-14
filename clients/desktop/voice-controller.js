@@ -1,0 +1,334 @@
+// The Live Voice session behind the Desktop plugin: one per window, shared by
+// the composer button and the strip above it. Kept free of JSX so tests can
+// drive it without React.
+
+import { atom, host, resolveSiblingWsUrl } from "@hermes/plugin-sdk";
+import { HermesLiveAudio, HermesLiveClient } from "../browser/hermes-live-client.js";
+
+/* global MIC_WORKLET_SOURCE */
+
+export const PLUGIN_ID = "hermes-live";
+export const ACTIVE_TASK_STATES = new Set(["accepted", "queued", "running", "stopping"]);
+export const LIVE_CONNECTIONS = new Set(["connecting", "starting", "ready", "closing"]);
+const STATUS_REFRESH_MS = 15_000;
+const MAX_LISTED_TASKS = 12;
+
+export const TASK_STATE_LABELS = {
+  accepted: "Accepted",
+  queued: "Queued",
+  running: "Running",
+  stopping: "Stopping",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  unknown: "Check status",
+};
+
+function clamp(text, maximum = 300) {
+  const value = typeof text === "string" ? text : "";
+  return value.length > maximum ? `${value.slice(0, maximum)}…` : value;
+}
+
+export function microphoneError(error) {
+  if (error?.name === "NotAllowedError" || error?.name === "SecurityError") {
+    return "Microphone access is blocked. Allow it for Hermes in your browser or system settings, then press Unmute.";
+  }
+  if (error?.name === "NotFoundError") return "No microphone was found. Connect one, then press Unmute.";
+  if (error?.name === "NotReadableError") return "Another app is using the microphone. Close it, then press Unmute.";
+  return errorText(error, "The microphone could not start.");
+}
+
+function errorText(error, fallback) {
+  const message = error && typeof error.message === "string" ? error.message : "";
+  return message ? clamp(message.replace(/([?&](?:token|ticket)=)[^&\s)]+/giu, "$1[redacted]")) : fallback;
+}
+
+export function acceptsPcm(audio) {
+  const mimeType = audio?.mimeType ?? "";
+  return audio?.enabled !== false && (!mimeType || /^audio\/pcm(?:;|$)/iu.test(mimeType));
+}
+
+export function gatewayProblem(status) {
+  if (!status || status.loading) return "Checking the Live Voice gateway…";
+  if (status.configured === false) return "Run `hermes-live setup`, then restart Hermes.";
+  if (status.reachable === false) return "The Live Voice gateway is offline. Run `hermes-live doctor`.";
+  if (status.error === "wrong_gateway_service") return "Another app is using the Live Voice port. Run `hermes-live setup`.";
+  if (status.ready !== true) {
+    return status.provider === "local"
+      ? "Local voice is not ready. Run `hermes-live local restart`, then `hermes-live doctor`."
+      : `${status.error || "The voice provider or Hermes bridge is not ready."} Run \`hermes-live doctor\`.`;
+  }
+  return "";
+}
+
+export function taskItems(snapshot) {
+  const tasks = new Map();
+  for (const task of [...snapshot.activeTasks, ...snapshot.recentTasks]) {
+    if (task?.taskId && !tasks.has(task.taskId)) tasks.set(task.taskId, task);
+  }
+  const unread = new Map();
+  for (const notification of snapshot.unreadNotifications) {
+    if (tasks.has(notification.taskId) && !unread.has(notification.taskId)) {
+      unread.set(notification.taskId, notification);
+    }
+  }
+  const items = [];
+  const seen = new Set();
+  const add = (task) => {
+    if (!task || seen.has(task.taskId)) return;
+    seen.add(task.taskId);
+    items.push({ task, notification: unread.get(task.taskId) });
+  };
+  snapshot.activeTasks.forEach(add);
+  unread.forEach((_notification, taskId) => add(tasks.get(taskId)));
+  snapshot.recentTasks.forEach(add);
+  return items.slice(0, MAX_LISTED_TASKS);
+}
+
+export function progressText(progress) {
+  if (!progress?.message) return "";
+  const amount = progress.percent !== undefined
+    ? `${Math.round(progress.percent)}%`
+    : progress.current !== undefined && progress.total !== undefined
+      ? `${progress.current}/${progress.total}`
+      : "";
+  return [progress.message, amount].filter(Boolean).join(" · ");
+}
+
+/** One voice session per window, shared by the composer button and the strip above it. */
+export class VoiceController {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.protocols = undefined;
+    this.boundSessionId = null;
+    this.audio = null;
+    this.audioListeners = [];
+    this.requests = new Map();
+    this.workletUrl = URL.createObjectURL(new Blob([MIC_WORKLET_SOURCE], { type: "text/javascript" }));
+    this.client = new HermesLiveClient({
+      webSocketUrlProvider: () => this.socketUrl(),
+      webSocketFactory: (url) => {
+        const protocols = this.protocols;
+        this.protocols = undefined;
+        return protocols ? new WebSocket(url, protocols) : new WebSocket(url);
+      },
+    });
+    this.state = atom({
+      status: { loading: true },
+      snapshot: this.client.getSnapshot(),
+      microphone: false,
+      speaking: false,
+      busy: "",
+      notice: null,
+      pending: [],
+      tasksOpen: false,
+    });
+    this.listen();
+    ctx.setInterval(() => void this.refreshStatus(), STATUS_REFRESH_MS);
+    ctx.onDispose(host.state.focusedStoredSessionId.listen((sessionId) => this.followChat(sessionId)));
+    ctx.onDispose(() => void this.dispose());
+    void this.refreshStatus();
+  }
+
+  update(patch) {
+    this.state.set({ ...this.state.get(), ...patch });
+  }
+
+  notify(tone, text) {
+    this.update({ notice: text ? { tone, text } : null });
+  }
+
+  async refreshStatus() {
+    if (LIVE_CONNECTIONS.has(this.state.get().snapshot.connection)) return;
+    try {
+      this.update({ status: await this.ctx.rest("/status") });
+    } catch (error) {
+      this.update({ status: { reachable: false, error: errorText(error, "Live Voice is unavailable.") } });
+    }
+  }
+
+  // A local Desktop mints a one-use grant for this plugin's socket; the Webapp
+  // returns a URL plus a single-use subprotocol ticket. A token-mode remote has
+  // neither, and reaches the same route with the gateway's token.
+  async socketUrl() {
+    const mint = window.hermesDesktop?.getPluginWsUrl;
+    let target = typeof mint === "function" ? await mint({ path: "/live", pluginId: PLUGIN_ID }) : null;
+    if (target && typeof target === "object" && "refused" in target) {
+      throw new Error("Hermes refused the voice connection. Check the permissions of your Hermes folder.");
+    }
+    target ??= await resolveSiblingWsUrl({}, `/api/plugins/${PLUGIN_ID}/live`);
+    if (typeof target === "string") {
+      this.protocols = undefined;
+      return target;
+    }
+    this.protocols = target.protocols;
+    return target.url;
+  }
+
+  ensureAudio() {
+    if (this.audio && this.audio.microphoneState !== "disposed") return this.audio;
+    const audio = new HermesLiveAudio(this.client, { workletUrl: this.workletUrl });
+    this.audio = audio;
+    this.audioListeners = [
+      audio.on("microphone", (event) => this.update({ microphone: Boolean(event.active) })),
+      audio.on("playback", (event) => this.update({ speaking: Boolean(event.active) })),
+      audio.on("error", (event) => this.notify("danger", errorText(event.error, "Audio failed."))),
+      audio.on("audio.dropped", () => this.notify("warning", "Part of the reply was dropped because playback fell behind.")),
+    ];
+    return audio;
+  }
+
+  releaseAudio() {
+    const audio = this.audio;
+    this.audio = null;
+    this.audioListeners.forEach((stop) => stop());
+    this.audioListeners = [];
+    if (audio) void audio.dispose();
+  }
+
+  listen() {
+    const client = this.client;
+    const finishRequest = (requestId) => {
+      this.requests.delete(requestId);
+      this.update({ pending: [...this.requests.values()] });
+    };
+    this.clientListeners = [
+      client.subscribe((snapshot) => this.update({ snapshot })),
+      client.on("audio.output", (message) => {
+        this.audio?.play(message).catch((error) => this.notify("danger", errorText(error, "The reply could not be played.")));
+      }),
+      client.on("response.cancelled", () => this.audio?.clearPlayback()),
+      client.on("response.failed", (message) => {
+        this.audio?.clearPlayback();
+        this.notify("danger", clamp(message.error));
+      }),
+      client.on("input.speech_started", () => this.audio?.interrupt("user started speaking")),
+      client.on("input.pause_requested", () => {
+        void this.audio?.stopMicrophone({ endTurn: false })
+          .then(() => this.notify("neutral", "Microphone paused by voice command."))
+          .catch((error) => this.notify("warning", errorText(error, "The microphone did not pause.")));
+      }),
+      client.on("task.notification", (message) => {
+        if (!message.notification.acknowledged) this.notify("success", clamp(message.notification.message));
+      }),
+      client.on("task.failed", (message) => this.notify("danger", clamp(message.error.message))),
+      client.on("task.unknown", (message) => this.notify("warning", clamp(message.error.message))),
+      client.on("request.succeeded", (event) => {
+        finishRequest(event.requestId);
+        if (event.request.type === "task.get" && event.response.tasks.length === 0) {
+          this.notify("warning", "This task is no longer kept by the gateway.");
+        }
+      }),
+      client.on("request.failed", (event) => {
+        finishRequest(event.requestId);
+        this.notify("danger", clamp(event.error.message));
+      }),
+      client.on("error", (event) => this.notify("danger", errorText(event.error, "Live Voice reported an error."))),
+      client.on("close", (event) => {
+        this.releaseAudio();
+        this.requests.clear();
+        this.update({ microphone: false, speaking: false, busy: "", pending: [] });
+        if (event && !event.clean) this.notify("warning", "Voice disconnected. Tasks keep running; start voice again to follow them.");
+        void this.refreshStatus();
+      }),
+    ];
+  }
+
+  async run(action, work) {
+    this.update({ busy: action, notice: null });
+    try {
+      await work();
+    } catch (error) {
+      this.notify("danger", errorText(error, "That did not work. Run `hermes-live doctor`."));
+    } finally {
+      this.update({ busy: "" });
+    }
+  }
+
+  start() {
+    const sessionId = host.state.focusedStoredSessionId.get();
+    if (!sessionId) return;
+    this.boundSessionId = sessionId;
+    // Created inside the click so the browser lets it play audio.
+    const audio = this.ensureAudio();
+    void audio.primePlayback().catch(() => undefined);
+    return this.run("connect", async () => {
+      await this.client.connect({ conversation: { mode: "resume", sessionId } });
+      if (host.state.focusedStoredSessionId.get() !== sessionId) {
+        await this.client.disconnect("chat changed while connecting");
+        return;
+      }
+      const input = this.client.getSnapshot().session?.realtime?.audio?.input;
+      if (!acceptsPcm(input)) {
+        this.notify("neutral", "Connected. This voice provider has no microphone input.");
+        return;
+      }
+      try {
+        await this.ensureAudio().startMicrophone();
+      } catch (error) {
+        this.notify("warning", microphoneError(error));
+      }
+    });
+  }
+
+  stop(reason = "ended from Hermes Desktop") {
+    void this.audio?.stopMicrophone({ endTurn: false }).catch(() => undefined);
+    return this.run("disconnect", () => this.client.disconnect(reason));
+  }
+
+  followChat(sessionId) {
+    const { connection } = this.state.get().snapshot;
+    if (!LIVE_CONNECTIONS.has(connection) || sessionId === this.boundSessionId) return;
+    this.audio?.clearPlayback();
+    void this.stop("chat changed").then(() => this.notify("neutral", "Voice ended because you switched chats. Tasks keep running."));
+  }
+
+  toggleMicrophone() {
+    const audio = this.ensureAudio();
+    return this.state.get().microphone
+      ? this.run("microphone", () => audio.stopMicrophone({ endTurn: true }))
+      : this.run("microphone", () => audio.startMicrophone().catch((error) => {
+        this.notify("warning", microphoneError(error));
+      }));
+  }
+
+  interrupt() {
+    try {
+      if (this.audio) this.audio.interrupt("interrupted from Hermes Desktop");
+      else this.client.cancelResponse("interrupted from Hermes Desktop");
+    } catch (error) {
+      this.notify("danger", errorText(error, "Speech could not be interrupted."));
+    }
+  }
+
+  request(key, send) {
+    if ([...this.requests.values()].includes(key)) return;
+    try {
+      this.requests.set(send(), key);
+      this.update({ pending: [...this.requests.values()] });
+    } catch (error) {
+      this.notify("danger", errorText(error, "The gateway did not accept that request."));
+    }
+  }
+
+  stopTask(task) {
+    this.request(`stop:${task.taskId}`, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
+  }
+
+  markRead(notification) {
+    this.request(`ack:${notification.taskId}`, () =>
+      this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+  }
+
+  loadResult(task) {
+    if (!task.result?.truncated || task.result.output !== undefined) return;
+    this.request(`get:${task.taskId}`, () => this.client.getTask(task.taskId));
+  }
+
+  async dispose() {
+    this.clientListeners.forEach((stop) => stop());
+    this.releaseAudio();
+    URL.revokeObjectURL(this.workletUrl);
+    await this.client.disconnect("plugin unloaded").catch(() => undefined);
+  }
+}
