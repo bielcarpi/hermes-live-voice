@@ -91,7 +91,7 @@ The default uses `gpt-realtime-2.1`, `marin`, PCM16, and automatic server VAD. M
 
 ## End-to-end release check
 
-1. Open Hermes Dashboard → Live Voice and select a saved conversation.
+1. Open a chat in Hermes Desktop or the Webapp and press **Live Voice**.
 2. Talk without clicking for each turn; interrupt one assistant response by speaking.
 3. Ask for a short direct answer and verify it remains in the selected Hermes chat.
 4. Delegate two read-only tasks and verify both receipts, progress, `/status`, and results.
