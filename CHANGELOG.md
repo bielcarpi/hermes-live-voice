@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-## Unreleased
+## 1.4.1 - 2026-12-21
 
 - `hermes-live setup`, `upgrade`, and `plugin install --force` no longer delete a different plugin that is also named `hermes-live`. They stop before writing anything and say how to resolve it, and `hermes-live doctor` reports the conflict.
 - The README explains when to use Hermes's built-in live voice and when to use this project.
+- Update the Gemini SDK to 3.9.0.
 
 ## 1.4.0 - 2026-12-15
 
