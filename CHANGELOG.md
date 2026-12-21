@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## Unreleased
+
+- `hermes-live setup`, `upgrade`, and `plugin install --force` no longer delete a different plugin that is also named `hermes-live`. They stop before writing anything and say how to resolve it, and `hermes-live doctor` reports the conflict.
+- The README explains when to use Hermes's built-in live voice and when to use this project.
+
 ## 1.4.0 - 2026-12-15
 
 Live Voice now runs in Hermes Desktop and the Webapp.
