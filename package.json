@@ -1,6 +1,6 @@
 {
   "name": "hermes-live-voice",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Continuous realtime voice for Hermes Agent. Talk while Hermes runs background tasks.",
   "type": "module",
   "main": "./dist/index.js",
@@ -129,7 +129,7 @@
     "prepack": "npm run check:dashboard-assets && npm run check:desktop-plugin && npm run build"
   },
   "dependencies": {
-    "@google/genai": "3.7.0",
+    "@google/genai": "3.9.0",
     "ws": "8.23.2"
   },
   "devDependencies": {

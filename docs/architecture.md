@@ -42,7 +42,7 @@ The terminal uses the same persistent protocol but is text-control only. It supp
 The optional `hermes-live` plugin provides:
 
 - `hermes_live_status` and `/hermes-live` discovery;
-- the Hermes Dashboard **Live Voice** tab;
+- the **Live Voice** button in Hermes Desktop, the Webapp, and older Dashboard Chat;
 - an authenticated same-origin HTTP/WebSocket relay;
 - packaged browser client, microphone worklet, and styles.
 

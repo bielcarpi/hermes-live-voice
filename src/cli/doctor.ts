@@ -141,6 +141,13 @@ export async function runDoctor(
   });
   if (!plugin.installed || !plugin.manifestFound) {
     checks.push(fail("plugin", "Hermes plugin", "The bundled plugin is not installed.", "Run `hermes-live setup`."));
+  } else if (plugin.foreign) {
+    checks.push(fail(
+      "plugin",
+      "Hermes plugin",
+      `A different plugin named hermes-live is installed at ${shortHome(plugin.target, dependencies.home)}.`,
+      "Run `hermes plugins remove hermes-live`, then `hermes-live setup`.",
+    ));
   } else {
     const installedVersion = await pluginVersion(plugin.target);
     checks.push(installedVersion === PACKAGE_VERSION

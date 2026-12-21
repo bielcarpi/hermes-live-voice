@@ -1,5 +1,5 @@
 import { constants as fsConstants } from "node:fs";
-import { access, cp, lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
+import { access, cp, lstat, mkdir, readFile, readlink, rm, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,8 @@ export interface PluginInstallStatus {
   target: string;
   installed: boolean;
   manifestFound: boolean;
+  /** Another author's plugin occupies the hermes-live folder. */
+  foreign: boolean;
   symlink: boolean;
   symlinkTarget?: string;
   mode?: "copy" | "symlink";
@@ -26,8 +28,8 @@ export async function installHermesPlugin(options: PluginInstallOptions = {}): P
   const source = pluginSourceDir();
   const target = pluginTargetDir(normalized);
   await assertPluginSource(source);
+  const existing = await assertPluginFolderIsOurs(normalized);
   await mkdir(dirname(target), { recursive: true });
-  const existing = await pluginInstallStatus(normalized);
   if (existing.installed) {
     if (!normalized.force) {
       return { ...existing, mode: existing.symlink ? "symlink" : "copy" };
@@ -46,17 +48,31 @@ export async function installHermesPlugin(options: PluginInstallOptions = {}): P
   return { ...(await pluginInstallStatus(normalized)), mode: normalized.mode };
 }
 
+/** Hermes keys plugins by folder name, and another catalog plugin is also called hermes-live. */
+export async function assertPluginFolderIsOurs(options: PluginInstallOptions = {}): Promise<PluginInstallStatus> {
+  const status = await pluginInstallStatus(options);
+  if (status.foreign) throw new Error(foreignPluginMessage(status.target));
+  return status;
+}
+
+export function foreignPluginMessage(target: string): string {
+  return `A different plugin named hermes-live is installed at ${target}. `
+    + "Remove it with `hermes plugins remove hermes-live`, then run `hermes-live setup`.";
+}
+
 export async function pluginInstallStatus(options: PluginInstallOptions = {}): Promise<PluginInstallStatus> {
   const normalized = normalizePluginOptions(options);
   const source = pluginSourceDir();
   const target = pluginTargetDir(normalized);
   const stat = await lstat(target).catch(() => undefined);
+  const manifest = await readFile(join(target, "plugin.yaml"), "utf8").catch(() => undefined);
   const symlinkTarget = stat?.isSymbolicLink() ? await readlink(target).catch(() => undefined) : undefined;
   return {
     source,
     target,
     installed: Boolean(stat),
-    manifestFound: await fileExists(join(target, "plugin.yaml")),
+    manifestFound: manifest !== undefined,
+    foreign: manifest !== undefined && !/^author:.*Hermes Live contributors/mu.test(manifest),
     symlink: Boolean(stat?.isSymbolicLink()),
     ...(symlinkTarget ? { symlinkTarget } : {}),
     enabledHint: "Run `hermes plugins enable hermes-live` after installation.",

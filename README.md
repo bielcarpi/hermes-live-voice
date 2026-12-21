@@ -8,13 +8,23 @@
 
 ![Live Voice in Hermes Desktop, listening while a background task runs](assets/live-voice-desktop.jpg)
 
-Most voice assistants go quiet while the agent works. Hermes Live Voice hands long work to Hermes in the background so the conversation keeps going. When a task finishes, you hear about it and the result is waiting in the chat.
+Hermes Live Voice can run speech entirely on your own hardware, or use OpenAI or Gemini. Long work goes to Hermes in the background, so the conversation keeps going. When a task finishes, you hear about it and the result is waiting in the task list.
 
 - **Built into Hermes.** One button in Hermes Desktop's own composer, not a separate app.
 - **A real conversation.** It listens continuously. Talk over it to interrupt, or pause the microphone.
 - **Background tasks.** Delegate by voice, follow progress, and hear when work is done. Tasks and results survive voice disconnects and gateway restarts.
-- **Your choice of voice.** OpenAI Realtime, Gemini Live, or local speech on Apple Silicon.
+- **Local voice.** Speech recognition and synthesis on Apple Silicon, or on your own speech-to-speech server. OpenAI Realtime and Gemini Live work too.
 - **Self-hosted.** One npm package and a private gateway on your machine, with your Hermes and your keys.
+
+## Hermes already has voice. Why this?
+
+Hermes 1.0 ships its own live voice with GPT-Live, Grok, Gemini, and ElevenLabs. If a hosted voice is all you need, start there: there is nothing to install.
+
+Use Hermes Live Voice when you want:
+
+- **Voice that stays on your hardware.** Hermes's built-in live engines are all hosted.
+- **A task list, not one chat turn.** Each spoken task gets its own Hermes run, with its own progress, result, and Stop button. The list is saved on disk.
+- **Voice in your own app.** The [browser SDK and WebSocket protocol](docs/ui-integration.md) are the same ones the Hermes button uses.
 
 ## Quick start
 
@@ -27,7 +37,7 @@ hermes-live setup
 
 Setup asks for your key, installs the Hermes plugin, and starts the gateway.
 
-Open Hermes Desktop (or run `hermes webapp`), go to **Hermes Market → Plugins**, and turn on **Live Voice**. Open a chat, press the **Live Voice** button (⚡) in the composer, and talk. Try:
+Open Hermes Desktop (or run `hermes webapp`), go to **Hermes Market → Plugins**, and turn on **Live Voice**. Open a chat, press the **Live Voice** button (⚡, next to Hermes's own voice button) in the composer, and talk. Try:
 
 > Run the tests in the background. While that runs, help me plan the release.
 
@@ -50,6 +60,7 @@ The voice provider handles speech and turn-taking. Hermes owns the conversation,
 Good to know:
 
 - Voice runs in Hermes Desktop and the Webapp. On older Hermes releases that still ship `hermes dashboard`, the same controls appear in Dashboard Chat.
+- Another plugin in the Hermes catalog is also named `hermes-live`. Only one can be installed at a time; setup stops instead of replacing it.
 - Voice attaches to a chat that already has a message. Voice turns are saved to that chat.
 - Tasks run one at a time by default.
 - If Hermes Agent itself restarts, work in progress is lost. Those tasks show as `unknown` instead of a guessed result.

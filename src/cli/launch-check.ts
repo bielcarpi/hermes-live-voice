@@ -9,6 +9,7 @@ import { buildReadinessReport, type ReadinessReport } from "../readiness.js";
 import { errorToMessage } from "../domain/error-message.js";
 import { gatewayOrigin, probeGatewayReadiness } from "./gateway-probe.js";
 import {
+  foreignPluginMessage,
   pluginInstallStatus,
   type PluginInstallStatus,
 } from "./plugin-installer.js";
@@ -175,6 +176,7 @@ async function checkedPlugin(
   dependencies: Pick<LaunchCheckDependencies, "pluginStatus" | "pluginVersion">,
 ): Promise<LaunchCheckReport["plugin"]> {
   const status = await (dependencies.pluginStatus ?? pluginInstallStatus)();
+  if (status.foreign) throw new Error(foreignPluginMessage(status.target));
   if (!status.installed || !status.manifestFound) {
     throw new Error("The Hermes Live Voice plugin is not installed. Run `hermes-live setup`.");
   }

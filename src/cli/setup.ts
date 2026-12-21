@@ -16,7 +16,7 @@ import {
   writeManagedConfig,
   type ManagedConfigValues,
 } from "./managed-config.js";
-import { installHermesPlugin, type PluginInstallStatus } from "./plugin-installer.js";
+import { assertPluginFolderIsOurs, installHermesPlugin, type PluginInstallStatus } from "./plugin-installer.js";
 import { findExecutable, runCommand, type CommandRunner } from "./process.js";
 import { runServiceAction, type ServiceStatus } from "./service-manager.js";
 import {
@@ -156,6 +156,7 @@ export async function runSetup(
   const managedConfigPath = options.configPath
     ?? (env.HERMES_HOME ? join(hermesHome, "hermes-live", "config.env") : undefined);
   const pluginsDir = options.pluginsDir ?? join(hermesHome, "plugins");
+  await assertPluginFolderIsOurs({ dir: pluginsDir });
   const existing = await readManagedConfig({ path: managedConfigPath, home });
   const legacy = await readLegacyHermesEnvironment(hermesHome);
   const inherited = firstDefinedEnvironment(env, existing.values, legacy);
