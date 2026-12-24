@@ -78,7 +78,7 @@ describe("doctor", () => {
       args,
       code: 0,
       stdout: args.includes("--version")
-        ? "Hermes Agent v0.20.0 (2026.8.3)\n"
+        ? "Hermes Agent v1.1.0 (2026.12.23)\n"
         : args.includes("is-active") ? "active\n" : "",
       stderr: "",
       timedOut: false,
@@ -109,6 +109,29 @@ describe("doctor", () => {
     } finally {
       await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
     }
+  });
+
+  it.each([
+    { value: "http://127.0.0.1:9999/?token=pasted-secret", shown: "http://127.0.0.1:9999," },
+    { value: "pasted-secret", shown: "an address that isn't valid," },
+  ])("prints only the address from Hermes's settings: $value", async ({ value, shown }) => {
+    const home = await temporaryHome();
+    await writeManagedConfig({ HERMES_LIVE_PROVIDER: "mock" }, { home });
+    await installHermesPlugin({ dir: join(home, ".hermes", "plugins"), force: true });
+    await writeFile(join(home, ".hermes", ".env"), `HERMES_LIVE_URL=${value}\n`, { mode: 0o600 });
+    const report = await runDoctor({ json: true, providerSmoke: false }, {
+      home,
+      platform: "win32",
+      env: {},
+      findCommand: async () => undefined,
+      fetch: async () => { throw new Error("offline"); },
+    });
+
+    expect(report.checks.find((check) => check.id === "plugin-gateway")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining(`Hermes connects to ${shown}`),
+    });
+    expect(JSON.stringify(report)).not.toContain("pasted-secret");
   });
 
   it("turns missing activation pieces into exact remediation", async () => {

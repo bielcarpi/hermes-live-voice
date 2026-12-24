@@ -1,32 +1,9 @@
-# Code of Conduct
+# Code of conduct
 
-Hermes Live Voice should be a practical, welcoming place to build open-source voice infrastructure.
+Be kind, and argue about the code, not the person who wrote it. People here have different levels of experience, first languages and setups.
 
-## Expected behavior
+These aren't welcome: insults, harassment, discrimination, sexual comments, spam, and publishing someone else's private information, audio, prompts or logs.
 
-- Be direct, kind, and specific.
-- Critique ideas and code, not people.
-- Respect different experience levels, languages, identities, and deployment constraints.
-- Share enough evidence for others to reproduce a claim.
-- Protect user privacy, credentials, audio, prompts, and agent output.
-- Accept maintainer decisions about scope, safety, and reviewability even when a proposal is declined.
+This applies to issues, pull requests, discussions and reviews. I can edit or delete a comment, lock a thread, or block someone who doesn't follow it.
 
-## Unacceptable behavior
-
-- Harassment, discrimination, threats, sexualized attention, or personal attacks.
-- Doxxing or publishing private correspondence, credentials, audio, prompts, logs, or identifying information without permission.
-- Repeated bad-faith argument, spam, promotional flooding, or deliberately derailing technical discussion.
-- Pressuring contributors to expose private deployments or provider accounts.
-- Testing vulnerabilities against systems you do not own or have permission to assess.
-
-## Scope
-
-This code applies to repository issues, pull requests, discussions, reviews, release channels, and public spaces where someone is representing the project.
-
-## Enforcement
-
-Maintainers may edit or remove contributions, lock conversations, issue warnings, temporarily restrict participation, or permanently ban participants when necessary to protect the community and project.
-
-For an urgent conduct report, contact the maintainer privately through the GitHub profile. Do not disclose personal or security-sensitive details in a public issue. Security vulnerabilities should use the separate process in [SECURITY.md](SECURITY.md).
-
-Reports will be reviewed as privately and promptly as practical. Retaliation against someone who makes a good-faith report is itself a violation.
+If something happens, write to me privately through my [GitHub profile](https://github.com/bielcarpi). I'll keep it private. You won't be treated differently for reporting something in good faith.

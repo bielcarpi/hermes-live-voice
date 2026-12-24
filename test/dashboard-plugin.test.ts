@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
-const dashboardUrl = new URL("../plugins/hermes-live/dashboard/", import.meta.url);
+const dashboardUrl = new URL("../plugins/live-voice/dashboard/", import.meta.url);
 
 describe("Hermes Dashboard plugin", () => {
   it("registers only the native chat slot synchronously as a dependency-free IIFE", () => {
@@ -16,12 +16,12 @@ describe("Hermes Dashboard plugin", () => {
     const source = dashboardSource();
 
     vm.runInNewContext(source, { document, URL, window }, {
-      filename: "plugins/hermes-live/dashboard/dist/index.js",
+      filename: "plugins/live-voice/dashboard/dist/index.js",
     });
 
     expect(register).toHaveBeenCalledTimes(1);
-    expect(register).toHaveBeenCalledWith("hermes-live", expect.any(Function));
-    expect(registerSlot).toHaveBeenCalledWith("hermes-live", "chat:top", expect.any(Function));
+    expect(register).toHaveBeenCalledWith("live-voice", expect.any(Function));
+    expect(registerSlot).toHaveBeenCalledWith("live-voice", "chat:top", expect.any(Function));
   });
 
   it("declares a hidden route, native chat slot, assets, and backend with package-version parity", () => {
@@ -29,7 +29,7 @@ describe("Hermes Dashboard plugin", () => {
     const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
     expect(manifest).toMatchObject({
-      name: "hermes-live",
+      name: "live-voice",
       label: "Live Voice",
       icon: "Zap",
       version: packageJson.version,
@@ -258,7 +258,7 @@ describe("Hermes Dashboard plugin", () => {
     expect(utilities.gatewayPresentation({ reachable: true, ready: false, error: "wrong_gateway_service" }).detail)
       .toContain("hermes-live setup");
     expect(utilities.gatewayPresentation({ ready: false, error: "Hermes is offline." }).detail)
-      .toBe("Hermes is offline. Run hermes-live doctor for the exact fix.");
+      .toBe("Hermes is offline. Run hermes-live doctor to see how to fix it.");
   });
 
   it("does not offer a connection until the gateway is actually ready", () => {
@@ -281,7 +281,7 @@ function dashboardDocument() {
   return {
     baseURI: "http://127.0.0.1:9119/",
     currentScript: {
-      src: "http://127.0.0.1:9119/api/dashboard-plugins/hermes-live/dist/index.js",
+      src: "http://127.0.0.1:9119/api/dashboard-plugins/live-voice/dist/index.js",
     },
     querySelector: vi.fn(),
   };
@@ -326,7 +326,7 @@ function loadDashboardUtilities(): Record<string, (...args: any[]) => any> {
   };
 
   vm.runInNewContext(source, { document: dashboardDocument(), Error, Promise, URL, window }, {
-    filename: "plugins/hermes-live/dashboard/dist/index.js",
+    filename: "plugins/live-voice/dashboard/dist/index.js",
   });
 
   return window.__HERMES_LIVE_TEST_UTILITIES__;

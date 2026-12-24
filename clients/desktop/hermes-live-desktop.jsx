@@ -1,6 +1,6 @@
 // Live Voice for Hermes Desktop and the Hermes Webapp.
 //
-// Source for plugins/hermes-live/desktop/plugin.js. A Desktop plugin may import
+// Source for plugins/live-voice/desktop/plugin.js. A Desktop plugin may import
 // only the plugin SDK and React, so `npm run build:desktop-plugin` bundles this
 // file with the browser client into that single file.
 
@@ -12,8 +12,9 @@ import {
   TASK_STATE_LABELS,
   VoiceController,
   acceptsPcm,
-  gatewayProblem,
+  currentTasks,
   progressText,
+  startProblem,
   taskItems,
 } from "./voice-controller.js";
 
@@ -22,13 +23,10 @@ function VoiceButton({ voice }) {
   const sessionId = useValue(host.state.focusedStoredSessionId);
   const { connection } = view.snapshot;
   const live = LIVE_CONNECTIONS.has(connection);
-  const problem = gatewayProblem(view.status);
-  const blocked = !live && (!sessionId || Boolean(problem));
+  const problem = live ? "" : startProblem(view.status, sessionId);
   const title = live
     ? "End voice. Background tasks keep running."
-    : !sessionId
-      ? "Send a message first, then start voice in this chat."
-      : problem || "Live Voice: talk while Hermes works on tasks";
+    : problem || "Live Voice: talk while Hermes works on tasks";
   const Icon = connection === "connecting" || connection === "starting"
     ? icons.Loader2
     : live ? icons.Square : icons.Zap;
@@ -40,15 +38,16 @@ function VoiceButton({ voice }) {
       aria-label={live ? "End Live Voice" : "Start Live Voice"}
       aria-pressed={live}
       title={title}
-      disabled={blocked || view.busy === "connect" || view.busy === "disconnect"}
-      onClick={() => void (live ? voice.stop() : voice.start())}
+      style={problem ? { opacity: 0.5 } : undefined}
+      disabled={view.busy === "connect" || view.busy === "disconnect"}
+      onClick={() => void voice.toggle()}
     >
       <Icon className={connection === "connecting" || connection === "starting" ? "animate-spin" : undefined} />
     </Button>
   );
 }
 
-function TaskRow({ voice, item, pending, connected }) {
+function TaskRow({ voice, item, pending }) {
   const { task, notification } = item;
   const result = task.result ?? {};
   const detail = result.output || result.summary || task.error?.message || "";
@@ -60,33 +59,22 @@ function TaskRow({ voice, item, pending, connected }) {
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {task.title || "Background task"}
         </span>
-        <span style={{ opacity: 0.7 }}>{TASK_STATE_LABELS[task.state] ?? task.state}</span>
+        <span style={{ opacity: 0.7 }}>{`${TASK_STATE_LABELS[task.state] ?? task.state}${notification ? " · new" : ""}`}</span>
         {active ? (
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            disabled={!connected || task.state === "stopping" || pending.includes(`stop:${task.taskId}`)}
+            disabled={task.state === "stopping" || pending.includes(`stop:${task.taskId}`)}
             onClick={() => voice.stopTask(task)}
           >
             Stop
           </Button>
         ) : null}
-        {notification ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={!connected || pending.includes(`ack:${task.taskId}`)}
-            onClick={() => voice.markRead(notification)}
-          >
-            Mark read
-          </Button>
-        ) : null}
       </div>
-      {progressText(task.progress) ? <span style={{ opacity: 0.7 }}>{progressText(task.progress)}</span> : null}
+      {active && progressText(task.progress) ? <span style={{ opacity: 0.7 }}>{progressText(task.progress)}</span> : null}
       {detail || needsFullResult ? (
-        <details onToggle={(event) => event.currentTarget.open && connected && voice.loadResult(task)}>
+        <details onToggle={(event) => event.currentTarget.open && voice.loadResult(task)}>
           <summary style={{ cursor: "pointer", opacity: 0.8 }}>
             {task.state === "completed" ? "Result" : "Details"}
           </summary>
@@ -104,10 +92,12 @@ function VoiceStrip({ voice }) {
   const { snapshot, notice } = view;
   const connected = snapshot.connection === "ready";
   const live = LIVE_CONNECTIONS.has(snapshot.connection);
-  const items = taskItems(snapshot);
-  if (!live && !notice) return null;
+  const tasks = currentTasks(view);
+  const items = taskItems(tasks);
+  const activeCount = tasks.activeTasks.length;
+  const showTasks = items.length > 0 && (live || activeCount > 0 || view.tasksOpen || Boolean(notice));
+  if (!live && !showTasks && !notice) return null;
 
-  const activeCount = snapshot.activeTasks.length;
   const unreadCount = items.filter((item) => item.notification).length;
   const audio = snapshot.session?.realtime?.audio;
   const hasMicrophone = acceptsPcm(audio?.input);
@@ -118,20 +108,20 @@ function VoiceStrip({ voice }) {
 
   return (
     <div role="region" aria-label="Live Voice" style={{ display: "grid", gap: "0.25rem", padding: "0.375rem 0.5rem", fontSize: "0.75rem" }}>
-      {live ? (
+      {live || showTasks ? (
         <div style={{ display: "flex", alignItems: "center", gap: "0.375rem", flexWrap: "wrap" }}>
-          <span role="status" style={{ fontWeight: 500 }}>{`Live Voice · ${label}`}</span>
+          <span role="status" style={{ fontWeight: 500 }}>{live ? `Live Voice · ${label}` : "Live Voice · off"}</span>
           {connected && pushToTalk && view.microphone ? <span style={{ opacity: 0.7 }}>Turn the microphone off to send.</span> : null}
           <span style={{ flex: 1 }} />
-          {items.length ? (
+          {showTasks ? (
             <Button
               type="button"
               variant="ghost"
               size="xs"
               aria-expanded={view.tasksOpen}
-              onClick={() => voice.update({ tasksOpen: !view.tasksOpen })}
+              onClick={() => voice.toggleTasks()}
             >
-              {`Tasks · ${activeCount} running${unreadCount ? ` · ${unreadCount} new` : ""}`}
+              {["Tasks", activeCount ? `${activeCount} running` : "", unreadCount ? `${unreadCount} new` : ""].filter(Boolean).join(" · ")}
             </Button>
           ) : null}
           {connected && view.speaking ? (
@@ -154,10 +144,10 @@ function VoiceStrip({ voice }) {
           ) : null}
         </div>
       ) : null}
-      {live && view.tasksOpen && items.length ? (
+      {showTasks && view.tasksOpen ? (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }}>
           {items.map((item) => (
-            <TaskRow key={item.task.taskId} voice={voice} item={item} pending={view.pending} connected={connected} />
+            <TaskRow key={item.task.taskId} voice={voice} item={item} pending={view.pending} />
           ))}
         </ul>
       ) : null}

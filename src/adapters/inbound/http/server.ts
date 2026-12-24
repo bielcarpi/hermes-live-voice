@@ -23,11 +23,13 @@ import type { Logger } from "../../../logger.js";
 import { buildReadinessReport } from "../../../readiness.js";
 import { WebSocketClientConnection } from "./websocket-client-connection.js";
 import { errorToMessage } from "../../../domain/error-message.js";
+import { TaskIdSchema } from "../../../domain/tasks/index.js";
 import {
   HERMES_LIVE_PROTOCOL_VERSION,
   HERMES_LIVE_SUPPORTED_PROTOCOL_VERSIONS,
 } from "../../../domain/protocol/version.js";
 import { realtimeClientCapabilities } from "../../../application/live-gateway/client-capabilities.js";
+import { projectTaskSnapshot } from "../../../application/live-gateway/task-public-projection.js";
 import { negotiateHermesApprovalCompatibility } from "../../../application/live-gateway/hermes-approval-compatibility.js";
 import { HERMES_LIVE_SERVICE_ID } from "../../../service-identity.js";
 
@@ -35,6 +37,7 @@ const SERVER_SESSION_CLOSE_TIMEOUT_MS = 6_000;
 const SERVER_WEBSOCKET_CLOSE_GRACE_MS = 250;
 const SERVER_WEBSOCKET_FORCE_WAIT_MS = 1_000;
 const SERVER_HTTP_CLOSE_TIMEOUT_MS = 2_000;
+const TASK_PATH = /^\/v1\/tasks\/([^/]+)(\/stop)?$/u;
 
 export interface StartServerOptions {
   config: AppConfig;
@@ -92,6 +95,7 @@ export async function startServer({
     config.server.defaultProfileId,
     config.server.defaultUserLabel,
   );
+  let taskOwnerId: string;
   type StartupTaskCloseResult =
     | { ok: true }
     | { ok: false; error: unknown };
@@ -118,7 +122,7 @@ export async function startServer({
   else signal?.addEventListener("abort", closeTaskStateForAbort, { once: true });
   try {
     if (signal?.aborted) throw startupAbortError(signal);
-    taskSupervisor.registerOwner(defaultSessionKey, defaultSessionKey);
+    taskOwnerId = taskSupervisor.registerOwner(defaultSessionKey, defaultSessionKey);
     await taskSupervisor.initialize();
     if (signal?.aborted) throw startupAbortError(signal);
   } catch (error) {
@@ -138,6 +142,7 @@ export async function startServer({
         config,
         hermes,
         taskSupervisor,
+        taskOwnerId,
         requireHermesApiKey: !providedHermes,
         requireRealtimeProviderConfig: !providedLiveModel,
       });
@@ -164,7 +169,7 @@ export async function startServer({
       socket.destroy();
       return;
     }
-    if (!isWebSocketOriginAllowed(req, config)) {
+    if (!isBrowserOriginAllowed(req, config)) {
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();
       return;
@@ -378,6 +383,7 @@ async function handleHttp(
     config: AppConfig;
     hermes: HermesRunsPort;
     taskSupervisor: TaskSupervisorRuntime;
+    taskOwnerId: string;
     requireHermesApiKey: boolean;
     requireRealtimeProviderConfig: boolean;
   },
@@ -398,9 +404,15 @@ async function handleHttp(
     json(req, res, 200, { status: "ok", service: HERMES_LIVE_SERVICE_ID });
     return;
   }
-  if (requiresHttpAuth(url.pathname) && !isAuthorized(req, options.config, url, { allowQueryToken: false })) {
-    json(req, res, 401, { status: "unauthorized" });
-    return;
+  if (requiresHttpAuth(url.pathname)) {
+    if (!isRequestHostAllowed(req, options.config)) {
+      json(req, res, 403, { status: "forbidden" });
+      return;
+    }
+    if (!isAuthorized(req, options.config, url, { allowQueryToken: false })) {
+      json(req, res, 401, { status: "unauthorized" });
+      return;
+    }
   }
   if (url.pathname === "/ready") {
     if (!isGetOrHead(req)) {
@@ -538,6 +550,52 @@ async function handleHttp(
     methodNotAllowed(req, res, "GET, HEAD, POST");
     return;
   }
+  // Tasks outlive voice, so clients can follow and stop them without a voice session.
+  if (url.pathname === "/v1/tasks") {
+    if (!isGetOrHead(req)) {
+      methodNotAllowed(req, res, "GET, HEAD");
+      return;
+    }
+    const limit = boundedQueryInteger(url, "limit", 20, 1, 100);
+    if (limit === undefined) {
+      json(req, res, 400, { status: "invalid_request", error: "Task limit is invalid." });
+      return;
+    }
+    const [active, recent] = await Promise.all([
+      options.taskSupervisor.listActive(options.taskOwnerId),
+      options.taskSupervisor.list(options.taskOwnerId, limit),
+    ]);
+    const activeIds = new Set(active.map((task) => task.taskId));
+    const tasks = [...active, ...recent.filter((task) => !activeIds.has(task.taskId))].slice(0, limit);
+    json(req, res, 200, { object: "list", tasks: tasks.map((task) => projectTaskSnapshot(task)) });
+    return;
+  }
+  const taskPath = TASK_PATH.exec(url.pathname);
+  if (taskPath) {
+    const stopping = taskPath[2] !== undefined;
+    if (stopping ? req.method !== "POST" : !isGetOrHead(req)) {
+      methodNotAllowed(req, res, stopping ? "POST" : "GET, HEAD");
+      return;
+    }
+    if (stopping && !isBrowserOriginAllowed(req, options.config)) {
+      json(req, res, 403, { status: "forbidden" });
+      return;
+    }
+    const taskId = TaskIdSchema.safeParse(taskPath[1]);
+    const found = taskId.success ? await options.taskSupervisor.get(options.taskOwnerId, taskId.data) : undefined;
+    if (!found) {
+      json(req, res, 404, { status: "not_found", error: "Task not found." });
+      return;
+    }
+    const task = stopping
+      ? await options.taskSupervisor.stop(options.taskOwnerId, found.taskId, "stopped by the user")
+      : found;
+    json(req, res, stopping ? 202 : 200, {
+      object: "hermes_live.task",
+      task: projectTaskSnapshot(task, { includeOutput: true }),
+    });
+    return;
+  }
   json(req, res, 404, { status: "not_found" });
 }
 
@@ -551,10 +609,29 @@ function isAuthorized(req: IncomingMessage, config: AppConfig, url: URL, options
 }
 
 function requiresHttpAuth(pathname: string): boolean {
-  return pathname === "/ready" || pathname === "/v1/capabilities" || pathname === "/v1/conversations";
+  return pathname === "/ready"
+    || pathname === "/v1/capabilities"
+    || pathname === "/v1/conversations"
+    || pathname === "/v1/tasks"
+    || TASK_PATH.test(pathname);
 }
 
-function isWebSocketOriginAllowed(req: IncomingMessage, config: AppConfig): boolean {
+/**
+ * Without a token, a gateway on localhost trusts whoever can reach it. A website
+ * can point its own domain at 127.0.0.1 (DNS rebinding), so the name must be ours.
+ */
+function isRequestHostAllowed(req: IncomingMessage, config: AppConfig): boolean {
+  const { authToken, host, allowOrigin } = config.server;
+  if (authToken || !isLoopbackHostname(host) || allowOrigin === "*") return true;
+  const requestHost = parseHttpHost(req.headers.host, "http:")?.hostname;
+  if (requestHost === undefined) return false;
+  // Hermes in Docker reaches this computer as host.docker.internal.
+  return isLoopbackHostname(requestHost)
+    || requestHost === "host.docker.internal"
+    || (allowOrigin !== undefined && parseBrowserOrigin(allowOrigin)?.hostname === requestHost);
+}
+
+function isBrowserOriginAllowed(req: IncomingMessage, config: AppConfig): boolean {
   const origin = req.headers.origin;
   if (!origin) {
     return true;

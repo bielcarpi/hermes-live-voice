@@ -83,7 +83,7 @@ try {
     if (((await stat(configPath)).mode & 0o777) !== 0o600) throw new Error("Packed setup config is not 0600.");
     if (((await stat(dirname(configPath))).mode & 0o777) !== 0o700) throw new Error("Packed setup directory is not 0700.");
   }
-  const pluginManifest = await readFile(join(pluginsDir, "hermes-live", "plugin.yaml"), "utf8");
+  const pluginManifest = await readFile(join(pluginsDir, "live-voice", "plugin.yaml"), "utf8");
   if (!pluginManifest.includes(`version: ${expectedVersion}`)) {
     throw new Error("Packed setup installed a plugin with the wrong version.");
   }

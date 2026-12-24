@@ -77,7 +77,9 @@ export type LiveModelEvent =
   | { type: "tool_call"; call: LiveToolCall }
   | { type: "tool_call_cancelled"; callIds: string[] }
   | { type: "input_speech_started"; provider: "openai" | "local"; itemId?: string; audioStartMs?: number }
-  | { type: "input_speech_stopped"; provider: "openai" | "local"; itemId?: string; audioEndMs?: number };
+  | { type: "input_speech_stopped"; provider: "openai" | "local"; itemId?: string; audioEndMs?: number }
+  /** The sound that ended needs no answer: a cough, or "stop" said over a reply. */
+  | { type: "input_speech_dismissed"; provider: "local" };
 
 export interface LiveModelCallbacks {
   onEvent(event: LiveModelEvent): void;
@@ -92,6 +94,11 @@ export interface LiveModelSession {
   /** Returns true when this call starts or schedules a provider response. */
   sendAudioStreamEnd(): Promise<boolean>;
   cancelResponse(reason?: string, truncate?: RealtimeResponseTruncation): Promise<boolean>;
+  /**
+   * Speaks Hermes's answer to this call while Hermes writes it. sendToolResponse
+   * then ends the answer instead of speaking it again.
+   */
+  speakToolText?(call: LiveToolCall, text: string): void;
   sendToolResponse(call: LiveToolCall, response: Record<string, unknown>): Promise<void>;
   sendTaskNotification?(notification: LiveTaskNotification): Promise<void>;
   close(): Promise<void>;

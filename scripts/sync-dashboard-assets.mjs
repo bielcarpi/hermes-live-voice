@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const checkOnly = process.argv.includes("--check");
 const mappings = [
-  ["clients/browser/hermes-live-client.js", "plugins/hermes-live/dashboard/dist/hermes-live-client.js"],
-  ["clients/browser/mic-worklet.js", "plugins/hermes-live/dashboard/dist/mic-worklet.js"],
+  ["clients/browser/hermes-live-client.js", "plugins/live-voice/dashboard/dist/hermes-live-client.js"],
+  ["clients/browser/mic-worklet.js", "plugins/live-voice/dashboard/dist/mic-worklet.js"],
 ];
 
 let stale = false;

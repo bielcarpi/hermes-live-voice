@@ -1,0 +1,4 @@
+# Built from clients/ by npm run build:desktop-plugin and npm run sync:dashboard-assets.
+plugins/live-voice/desktop/plugin.js linguist-generated
+plugins/live-voice/dashboard/dist/hermes-live-client.js linguist-generated
+plugins/live-voice/dashboard/dist/mic-worklet.js linguist-generated

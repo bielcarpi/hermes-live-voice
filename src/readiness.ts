@@ -164,7 +164,7 @@ function realtimeCheckSummary(config: AppConfig): Record<string, unknown> {
     return {
       ...base,
       endpoint: publicBaseUrl(config.local.url),
-      voice: config.local.voice,
+      ...(config.local.voice ? { voice: config.local.voice } : {}),
       remoteEndpointAllowed: config.local.allowRemote,
       implementation: "huggingface/speech-to-speech",
     };

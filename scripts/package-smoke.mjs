@@ -48,8 +48,6 @@ try {
     "README.md",
     "LICENSE",
     ".env.example",
-    "assets/architecture.svg",
-    "assets/banner.svg",
     "assets/huggingface-realtime-entry.py",
     "assets/live-voice-desktop.jpg",
     "dist/index.js",
@@ -60,24 +58,20 @@ try {
     "docs/architecture.md",
     "docs/background-tasks.md",
     "docs/client-protocol.md",
-    "docs/live-provider-testing.md",
-    "docs/provider-compatibility-receipt-template.md",
     "docs/security.md",
     "docs/setup.md",
     "docs/ui-integration.md",
     "examples/docker-compose.yml",
     "examples/nginx.conf",
-    "plugins/hermes-live/plugin.yaml",
-    "plugins/hermes-live/__init__.py",
-    "plugins/hermes-live/schemas.py",
-    "plugins/hermes-live/tools.py",
-    "plugins/hermes-live/after-install.md",
-    "plugins/hermes-live/dashboard/manifest.json",
-    "plugins/hermes-live/dashboard/plugin_api.py",
-    "plugins/hermes-live/dashboard/dist/index.js",
-    "plugins/hermes-live/dashboard/dist/hermes-live-client.js",
-    "plugins/hermes-live/dashboard/dist/mic-worklet.js",
-    "plugins/hermes-live/desktop/plugin.js",
+    "plugins/live-voice/plugin.yaml",
+    "plugins/live-voice/__init__.py",
+    "plugins/live-voice/after-install.md",
+    "plugins/live-voice/dashboard/manifest.json",
+    "plugins/live-voice/dashboard/plugin_api.py",
+    "plugins/live-voice/dashboard/dist/index.js",
+    "plugins/live-voice/dashboard/dist/hermes-live-client.js",
+    "plugins/live-voice/dashboard/dist/mic-worklet.js",
+    "plugins/live-voice/desktop/plugin.js",
   ];
 
   const missing = required.filter((file) => !files.has(file));
@@ -89,12 +83,9 @@ try {
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "SUPPORT.md",
     "assets/social-preview.png",
-    "assets/social-preview.svg",
+    "assets/social-preview.png",
     "docs/releasing.md",
-    "docs/roadmap.md",
-    "examples/live-workflow-transcript.md",
   ].filter((file) => files.has(file));
 
   if (sourceOnly.length > 0) {
@@ -194,7 +185,7 @@ try {
   if (!pluginInstallReport.installed || !pluginInstallReport.manifestFound) {
     throw new Error(`Installed CLI plugin install returned an invalid report:\n${pluginInstall.stdout}`);
   }
-  if (!existsSync(join(hermesPluginsDir, "hermes-live", "plugin.yaml"))) {
+  if (!existsSync(join(hermesPluginsDir, "live-voice", "plugin.yaml"))) {
     throw new Error("Installed CLI plugin install did not write plugin.yaml.");
   }
   for (const relative of [
@@ -203,12 +194,12 @@ try {
     "dashboard/dist/index.js",
     "desktop/plugin.js",
   ]) {
-    if (!existsSync(join(hermesPluginsDir, "hermes-live", relative))) {
+    if (!existsSync(join(hermesPluginsDir, "live-voice", relative))) {
       throw new Error(`Installed CLI plugin install did not write ${relative}.`);
     }
   }
 
-  const installedPluginYaml = readFileSync(join(hermesPluginsDir, "hermes-live", "plugin.yaml"), "utf8");
+  const installedPluginYaml = readFileSync(join(hermesPluginsDir, "live-voice", "plugin.yaml"), "utf8");
   const installedPluginVersion = /^version:[ \t]*([^\s#]+)/mu.exec(installedPluginYaml)?.[1];
   if (installedPluginVersion !== packageJson.version) {
     throw new Error(
@@ -216,7 +207,7 @@ try {
     );
   }
   const installedDashboardManifest = JSON.parse(
-    readFileSync(join(hermesPluginsDir, "hermes-live", "dashboard", "manifest.json"), "utf8"),
+    readFileSync(join(hermesPluginsDir, "live-voice", "dashboard", "manifest.json"), "utf8"),
   );
   if (installedDashboardManifest.version !== packageJson.version) {
     throw new Error(
@@ -234,7 +225,7 @@ try {
         "const required = ['startServer','loadConfig','assertRuntimeConfig','assertHermesApiConfig','assertRealtimeProviderConfig','assertGatewayExposureConfig','realtimeProviderConfigured','buildReadinessReport','runLiveProviderSmoke','HermesClient','HuggingFaceRealtimeAdapter','OpenAIRealtimeAdapter','GeminiLiveAdapter','parseClientMessage','parseHermesVersion','classifyHermesVersion'];",
         "const missing = required.filter((name) => typeof m[name] !== 'function');",
         "if (missing.length) { console.error('Missing exports: ' + missing.join(',')); process.exit(1); }",
-        "if (m.HERMES_COMPATIBILITY?.testedVersion !== '1.0.4') { console.error('Missing compatibility metadata'); process.exit(1); }",
+        "if (m.HERMES_COMPATIBILITY?.testedVersion !== '1.1.0') { console.error('Missing compatibility metadata'); process.exit(1); }",
       ].join(" "),
     ],
     {

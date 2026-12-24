@@ -38,7 +38,6 @@ describe("config", () => {
     expect(config.realtime.provider).toBe("openai");
     expect(config.local).toEqual({
       url: "ws://127.0.0.1:8765/v1/realtime",
-      voice: "Aiden",
       allowRemote: false,
       ownsTurnRouting: false,
     });

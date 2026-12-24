@@ -1,7 +1,7 @@
-import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { mkdtemp } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   LOCAL_VOICE_SERVICE_LABEL,
@@ -33,6 +33,7 @@ describe("service manager", () => {
     expect(definition).toContain("/usr/local/bin/node");
     expect(definition).toContain("HERMES_LIVE_CONFIG_FILE");
     expect(definition).toContain("<key>RunAtLoad</key>");
+    expect(definition).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
     expect(definition).toContain("<integer>5</integer>");
     expect(definition).not.toContain("API_KEY=");
   });
@@ -49,6 +50,33 @@ describe("service manager", () => {
     expect(definition).toContain('Environment="HERMES_LIVE_CONFIG_FILE=/home/a user/.hermes/hermes-live/config.env"');
     expect(definition).toContain("Restart=on-failure");
     expect(definition).not.toContain("API_KEY=");
+  });
+
+  it("writes the systemd working directory without quotes, which systemd would refuse", () => {
+    const workingDirectory = (home: string) => systemdServiceDefinition({ home })
+      .split("\n")
+      .find((line) => line.startsWith("WorkingDirectory="));
+
+    expect(workingDirectory("/home/alice")).toBe("WorkingDirectory=/home/alice");
+    expect(workingDirectory("/home/a user/100%")).toBe("WorkingDirectory=/home/a user/100%%");
+  });
+
+  it.skipIf(spawnSync("systemd-analyze", ["--version"]).status !== 0)("writes a unit that systemd accepts", async () => {
+    const home = await mkdtemp(join(tmpdir(), "hermes live 100% "));
+    temporaryDirectories.push(home);
+    const unit = join(home, "hermes-live.service");
+    await writeFile(unit, systemdServiceDefinition({
+      home,
+      nodePath: process.execPath,
+      cliPath: join(home, "cli.js"),
+      configPath: join(home, "config.env"),
+    }));
+    const check = spawnSync("systemd-analyze", ["verify", "--user", "--man=no", unit], {
+      encoding: "utf8",
+      env: { ...process.env, XDG_RUNTIME_DIR: home },
+    });
+    expect(check.stderr).not.toContain("hermes-live.service:");
+    expect(check.status).toBe(0);
   });
 
   it("generates an isolated local voice service without gateway secrets", () => {
@@ -102,6 +130,38 @@ describe("service manager", () => {
     expect(status).toMatchObject({ platform: "systemd", installed: true, running: true });
     expect(calls).toContainEqual(["systemctl", ["--user", "daemon-reload"]]);
     expect(calls).toContainEqual(["systemctl", ["--user", "enable", SERVICE_LABEL]]);
+  });
+
+  it("leaves the service that was there when systemd can't be reached", async () => {
+    const home = await temporaryHome();
+    const unit = join(home, ".config", "systemd", "user", `${SERVICE_LABEL}.service`);
+    await mkdir(dirname(unit), { recursive: true });
+    await writeFile(unit, "[Unit]\nDescription=before\n");
+    const install = () => runServiceAction("install", {
+      home,
+      platform: "linux",
+      nodePath: "/usr/bin/node",
+      cliPath: "/opt/hermes-live/dist/cli.js",
+      runner: fakeRunner([], (command, args) => ({ ...result(command, args, 1), stderr: "Failed to connect to bus" })),
+    });
+
+    await expect(install()).rejects.toThrow("systemd");
+    expect(await readFile(unit, "utf8")).toBe("[Unit]\nDescription=before\n");
+    await rm(unit);
+    await expect(install()).rejects.toThrow("systemd");
+    await expect(readFile(unit)).rejects.toThrow(/ENOENT/u);
+  });
+
+  it("says how to run the gateway when there is no systemd", async () => {
+    const runner = fakeRunner([], (command, args) => ({ ...result(command, args, 127), stderr: "spawn systemctl ENOENT" }));
+
+    await expect(runServiceAction("install", {
+      home: await temporaryHome(),
+      platform: "linux",
+      nodePath: "/usr/bin/node",
+      cliPath: "/opt/hermes-live/dist/cli.js",
+      runner,
+    })).rejects.toThrow("setup --no-service");
   });
 
   it("bootstraps a launch agent in the current GUI domain", async () => {

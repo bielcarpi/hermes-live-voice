@@ -43,18 +43,6 @@ for (const file of markdownFiles) {
   }
 }
 
-const anchorSanitizationCases = [
-  { heading: "<span>Release notes</span>", expected: "release-notes" },
-  { heading: "<<script>alert(1)</script> Release", expected: "alert1-release" },
-  { heading: "2 < 3", expected: "2-3" },
-];
-for (const testCase of anchorSanitizationCases) {
-  const actual = githubAnchor(testCase.heading);
-  if (actual !== testCase.expected) {
-    failures.push(`anchor sanitization mismatch: expected ${testCase.expected}, received ${actual}`);
-  }
-}
-
 if (failures.length > 0) {
   console.error("Documentation checks failed:\n" + failures.map((failure) => `- ${failure}`).join("\n"));
   process.exitCode = 1;

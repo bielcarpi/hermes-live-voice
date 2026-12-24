@@ -1,8 +1,7 @@
-"""Authenticated Hermes Dashboard bridge for the Hermes Live Voice gateway.
+"""Relay between Hermes's UI and the Live Voice gateway.
 
-The browser connects only to this same-origin plugin API.  Gateway credentials
-stay in the Hermes process environment and are attached to the upstream
-connection server-side.
+The browser talks to these routes on Hermes's own origin. The gateway token is
+added here, on the server, so it never reaches the browser.
 """
 
 from __future__ import annotations
@@ -11,15 +10,15 @@ import asyncio
 import importlib
 import json
 import logging
-import os
-import stat
+import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from agent.secret_scope import get_secret
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 
 
 log = logging.getLogger(__name__)
@@ -38,12 +37,9 @@ MAX_STATUS_BODY_BYTES = 256_000
 MAX_TOKEN_BYTES = 8_192
 MAX_GATEWAY_URL_CHARS = 2_048
 STATUS_TIMEOUT_SECONDS = 2.5
-MAX_MANAGED_CONFIG_BYTES = 64 * 1024
-_MANAGED_GATEWAY_KEYS = {
-    "HERMES_LIVE_AUTH_TOKEN",
-    "HERMES_LIVE_HOST",
-    "HERMES_LIVE_PORT",
-}
+TASK_TIMEOUT_SECONDS = 10.0
+MAX_TASK_BODY_BYTES = 2_000_000
+_TASK_ID = re.compile(r"task_[a-f0-9]{32}")
 
 
 class GatewayConfigurationError(ValueError):
@@ -124,16 +120,11 @@ def _normalise_gateway_url(value: str | None = None) -> str:
 
 
 def _gateway_url() -> str:
-    explicit = os.getenv("HERMES_LIVE_URL")
-    return _normalise_gateway_url(
-        explicit or _managed_gateway_url(_read_managed_gateway_config()) or DEFAULT_GATEWAY_URL
-    )
+    return _normalise_gateway_url(get_secret("HERMES_LIVE_URL") or DEFAULT_GATEWAY_URL)
 
 
 def _gateway_token() -> str | None:
-    token = os.getenv("HERMES_LIVE_AUTH_TOKEN")
-    if not token:
-        token = _read_managed_gateway_config().get("HERMES_LIVE_AUTH_TOKEN")
+    token = get_secret("HERMES_LIVE_AUTH_TOKEN")
     if not token:
         return None
     try:
@@ -146,81 +137,6 @@ def _gateway_token() -> str | None:
     ):
         raise GatewayConfigurationError("gateway token contains unsafe characters")
     return token
-
-
-def _managed_gateway_url(values: dict[str, str]) -> str | None:
-    host = values.get("HERMES_LIVE_HOST")
-    port = values.get("HERMES_LIVE_PORT")
-    if host is None and port is None:
-        return None
-    host = host or "127.0.0.1"
-    if host == "0.0.0.0":
-        host = "127.0.0.1"
-    elif host == "::":
-        host = "::1"
-    try:
-        numeric_port = int(port or "8788", 10)
-    except ValueError as exc:
-        raise GatewayConfigurationError("managed gateway port is invalid") from exc
-    if numeric_port < 1 or numeric_port > 65535:
-        raise GatewayConfigurationError("managed gateway port is invalid")
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    return f"http://{host}:{numeric_port}"
-
-
-def _read_managed_gateway_config() -> dict[str, str]:
-    configured_path = os.getenv("HERMES_LIVE_CONFIG_FILE")
-    hermes_home = Path(os.getenv("HERMES_HOME", Path.home() / ".hermes")).expanduser()
-    path = Path(configured_path).expanduser() if configured_path else hermes_home / "hermes-live" / "config.env"
-    try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
-    except FileNotFoundError:
-        return {}
-    except (OSError, TypeError, ValueError) as exc:
-        raise GatewayConfigurationError("managed gateway config is not safe to read") from exc
-    try:
-        file_stat = os.fstat(descriptor)
-        if not stat.S_ISREG(file_stat.st_mode):
-            raise GatewayConfigurationError("managed gateway config must be a regular file")
-        if hasattr(os, "geteuid") and file_stat.st_uid != os.geteuid():
-            raise GatewayConfigurationError("managed gateway config must be owned by the current user")
-        if os.name != "nt" and stat.S_IMODE(file_stat.st_mode) != 0o600:
-            raise GatewayConfigurationError("managed gateway config permissions must be 0600")
-        if file_stat.st_size > MAX_MANAGED_CONFIG_BYTES:
-            raise GatewayConfigurationError("managed gateway config is too large")
-        with os.fdopen(descriptor, "rb", closefd=False) as handle:
-            body = handle.read(MAX_MANAGED_CONFIG_BYTES + 1)
-        if len(body) > MAX_MANAGED_CONFIG_BYTES:
-            raise GatewayConfigurationError("managed gateway config is too large")
-        source = body.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise GatewayConfigurationError("managed gateway config is not safe to read") from exc
-    finally:
-        os.close(descriptor)
-
-    result: dict[str, str] = {}
-    for raw_line in source.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        separator = line.find("=")
-        if separator <= 0:
-            raise GatewayConfigurationError("managed gateway config is malformed")
-        key = line[:separator].strip()
-        if key not in _MANAGED_GATEWAY_KEYS:
-            continue
-        if key in result:
-            raise GatewayConfigurationError("managed gateway config contains a duplicate gateway setting")
-        try:
-            value = json.loads(line[separator + 1 :].strip())
-        except (json.JSONDecodeError, RecursionError) as exc:
-            raise GatewayConfigurationError("managed gateway config is malformed") from exc
-        if not isinstance(value, str):
-            raise GatewayConfigurationError("managed gateway settings must be strings")
-        result[key] = value
-    return result
 
 
 def _gateway_websocket_url(gateway_url: str) -> str:
@@ -322,6 +238,44 @@ async def gateway_status() -> dict[str, Any]:
     }
 
 
+@router.get("/tasks")
+async def list_tasks() -> JSONResponse:
+    """List background tasks. They keep running, and stay stoppable, while voice is off."""
+
+    return await _forward_task_request("GET", "/v1/tasks")
+
+
+@router.get("/tasks/{task_id}")
+async def get_task(task_id: str) -> JSONResponse:
+    return await _forward_task_request("GET", f"/v1/tasks/{task_id}", task_id)
+
+
+@router.post("/tasks/{task_id}/stop")
+async def stop_task(task_id: str) -> JSONResponse:
+    return await _forward_task_request("POST", f"/v1/tasks/{task_id}/stop", task_id)
+
+
+async def _forward_task_request(method: str, path: str, task_id: str | None = None) -> JSONResponse:
+    if task_id is not None and not _TASK_ID.fullmatch(task_id):
+        return JSONResponse({"error": "Task not found."}, status_code=404)
+    try:
+        gateway_url = _gateway_url()
+        token = _gateway_token()
+    except GatewayConfigurationError:
+        return JSONResponse({"error": "The Live Voice gateway is not configured."}, status_code=503)
+    async with httpx.AsyncClient(
+        follow_redirects=False,
+        timeout=TASK_TIMEOUT_SECONDS,
+        trust_env=False,
+        headers={"Accept": "application/json"},
+    ) as client:
+        headers = {"Authorization": f"Bearer {token}"} if token else None
+        probe = await _fetch_json(client, f"{gateway_url}{path}", headers, method=method, max_bytes=MAX_TASK_BODY_BYTES)
+    if probe.body is None or not (probe.ok or probe.status == 404):
+        return JSONResponse({"error": "The Live Voice gateway did not answer."}, status_code=502)
+    return JSONResponse(probe.body, status_code=probe.status)
+
+
 def _empty_status(*, configured: bool, error: str) -> dict[str, Any]:
     return {
         "configured": configured,
@@ -341,11 +295,13 @@ async def _fetch_json(
     client: httpx.AsyncClient,
     url: str,
     headers: dict[str, str] | None = None,
+    method: str = "GET",
+    max_bytes: int = MAX_STATUS_BODY_BYTES,
 ) -> _Probe:
     """Fetch a bounded JSON object without returning transport details."""
 
     try:
-        async with client.stream("GET", url, headers=headers) as response:
+        async with client.stream(method, url, headers=headers) as response:
             content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json" and not content_type.endswith("+json"):
                 return _Probe(status=response.status_code, error="invalid_content_type")
@@ -353,7 +309,7 @@ async def _fetch_json(
             size = 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
-                if size > MAX_STATUS_BODY_BYTES:
+                if size > max_bytes:
                     return _Probe(status=response.status_code, error="response_too_large")
                 chunks.append(chunk)
             raw = b"".join(chunks)
@@ -542,7 +498,7 @@ async def live_websocket(ws: WebSocket) -> None:
         raise
     except _RelayProtocolError as exc:
         if exc.source == "browser":
-            await _send_session_error(ws, "invalid_message", "Live Voice accepts bounded JSON protocol messages only.")
+            await _send_session_error(ws, "invalid_message", "That message is not valid JSON or is too long.")
             await _safe_close(ws, 1008)
         else:
             await _send_session_error(ws, "gateway_protocol_error", "The Live Voice gateway returned an invalid protocol message.")

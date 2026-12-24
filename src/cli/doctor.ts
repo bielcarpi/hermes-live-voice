@@ -7,7 +7,7 @@ import { runLiveProviderSmoke } from "../live-provider-smoke.js";
 import { buildReadinessReport, type ReadinessReport } from "../readiness.js";
 import { errorToMessage } from "../domain/error-message.js";
 import { readManagedConfig } from "./managed-config.js";
-import { pluginInstallStatus } from "./plugin-installer.js";
+import { PLUGIN_ID, pluginInstallStatus } from "./plugin-installer.js";
 import { findExecutable, runCommand, type CommandRunner } from "./process.js";
 import { serviceStatus, type ServiceStatus } from "./service-manager.js";
 import {
@@ -16,7 +16,7 @@ import {
   probeLocalVoiceEndpoint,
 } from "./local-voice.js";
 import { gatewayOrigin, probeGatewayReadiness } from "./gateway-probe.js";
-import { isDefaultLocalHermesApi, resolveHermesHome } from "./hermes-api-bootstrap.js";
+import { isDefaultLocalHermesApi, readPluginGatewayUrl, resolveHermesHome } from "./hermes-api-bootstrap.js";
 import {
   classifyHermesVersion,
   HERMES_COMPATIBILITY,
@@ -95,6 +95,24 @@ export function parseDoctorOptions(args: string[]): DoctorOptions {
   return options;
 }
 
+async function inspectPluginGatewayUrl(hermesHome: string, config: AppConfig): Promise<DiagnosticCheck[]> {
+  const gateway = publicGatewayOrigin(config);
+  const configured = await readPluginGatewayUrl(hermesHome).catch(() => undefined);
+  if (configured === undefined || configured === gateway) return [];
+  return [warn(
+    "plugin-gateway",
+    "Gateway address in Hermes",
+    `Hermes connects to ${printableOrigin(configured)}, but this gateway is at ${gateway}.`,
+    `Run \`hermes-live setup\`, or set HERMES_LIVE_URL in ${shortHome(join(hermesHome, ".env"))}.`,
+  )];
+}
+
+/** The setting is typed by hand and the report gets shared, so print an address and nothing else. */
+function printableOrigin(value: string): string {
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  return url && /^https?:$/u.test(url.protocol) ? url.origin : "an address that isn't valid";
+}
+
 export async function runDoctor(
   options: DoctorOptions,
   dependencies: DoctorDependencies = {},
@@ -145,19 +163,23 @@ export async function runDoctor(
     checks.push(fail(
       "plugin",
       "Hermes plugin",
-      `A different plugin named hermes-live is installed at ${shortHome(plugin.target, dependencies.home)}.`,
-      "Run `hermes plugins remove hermes-live`, then `hermes-live setup`.",
+      `A different plugin named ${PLUGIN_ID} is installed at ${shortHome(plugin.target, dependencies.home)}.`,
+      `Run \`hermes plugins remove ${PLUGIN_ID}\`, then \`hermes-live setup\`.`,
     ));
   } else {
     const installedVersion = await pluginVersion(plugin.target);
+    const mismatch = `Installed ${installedVersion ? `v${installedVersion}` : "version is unknown"}; package is v${PACKAGE_VERSION}.`;
     checks.push(installedVersion === PACKAGE_VERSION
       ? pass("plugin", "Hermes plugin", `v${installedVersion} at ${shortHome(plugin.target, dependencies.home)}`)
-      : fail(
-        "plugin",
-        "Hermes plugin",
-        `Installed ${installedVersion ? `v${installedVersion}` : "version is unknown"}; package is v${PACKAGE_VERSION}.`,
-        "Run `hermes-live setup` to install the matching plugin.",
-      ));
+      : plugin.managedByHermes
+        ? warn(
+          "plugin",
+          "Hermes plugin",
+          mismatch,
+          `Run \`hermes plugins update ${PLUGIN_ID}\`. The Hermes catalog can be a few days behind npm; both versions work together.`,
+        )
+        : fail("plugin", "Hermes plugin", mismatch, "Run `hermes-live setup` to install the matching plugin."));
+    if (config) checks.push(...await inspectPluginGatewayUrl(hermesHome, config));
   }
 
   const findCommand = dependencies.findCommand ?? findExecutable;
@@ -341,8 +363,8 @@ async function inspectHermesVersion(
     return fail(
       "hermes-version",
       "Hermes version",
-      `v${version} is unsupported.`,
-      `Update Hermes Agent to v${HERMES_COMPATIBILITY.minimumVersion} or newer. v${HERMES_COMPATIBILITY.testedVersion} is the latest tested version.`,
+      `v${version} is too old.`,
+      `Live Voice needs v${HERMES_COMPATIBILITY.minimumVersion} or newer. Run \`hermes update\`.`,
     );
   }
   if (status === "tested") {
@@ -360,11 +382,10 @@ async function inspectHermesVersion(
     );
   }
   if (status === "newer") {
-    return warn(
+    return pass(
       "hermes-version",
       "Hermes version",
-      `v${version} is newer than the latest tested version, v${HERMES_COMPATIBILITY.testedVersion}.`,
-      "Keep the capability checks enabled and report any compatibility issue.",
+      `v${version}; Live Voice was tested with v${HERMES_COMPATIBILITY.testedVersion}`,
     );
   }
   return warn(
@@ -473,7 +494,7 @@ export async function runDoctorCommand(args: string[]): Promise<void> {
 export function printDoctorHelp(): void {
   console.log(`hermes-live doctor
 
-Check the complete Hermes Live Voice installation and print exact fixes.
+Check each part of Hermes Live Voice and print how to fix what is wrong.
 
 Options:
   --provider-smoke        Open and close a real provider session

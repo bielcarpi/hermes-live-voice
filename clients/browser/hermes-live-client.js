@@ -1179,6 +1179,8 @@ export class HermesLiveAudio {
       const captureRate = Math.round(context.sampleRate);
       node.port.onmessage = (event) => {
         if (event.data?.type === "flushed") return;
+        // The last sound of a voice session that has just ended.
+        if (this.client.connected === false) return;
         try {
           this.client.sendAudio(event.data, `audio/pcm;rate=${captureRate}`);
         } catch (error) {

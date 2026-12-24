@@ -37,17 +37,6 @@ export interface HermesSessionSummary {
   parentSessionId?: string;
 }
 
-export interface HermesSessionMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string;
-}
-
-export interface HermesSessionHistory {
-  /** Hermes resolves compression lineage and returns the current writable tip. */
-  sessionId: string;
-  messages: HermesSessionMessage[];
-}
-
 export interface ListHermesSessionsOptions {
   limit?: number;
   offset?: number;
@@ -73,7 +62,9 @@ export type HermesRunStatus =
   | "stopping"
   | "completed"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "interrupted"
+  | "unknown";
 
 export interface HermesRunUsage {
   input_tokens: number;
@@ -112,11 +103,33 @@ export interface HermesRunCancelledSnapshot extends HermesRunSnapshotBase {
   status: "cancelled";
 }
 
+/** Hermes shut down or restarted before the run finished. */
+export interface HermesRunInterruptedSnapshot extends HermesRunSnapshotBase {
+  status: "interrupted";
+}
+
+/**
+ * Hermes restarted in the middle of the run and lost it. Hermes holds back
+ * later work in the same session until the loss is acknowledged with these ids.
+ */
+export interface HermesRunUnknownSnapshot extends HermesRunSnapshotBase {
+  status: "unknown";
+  admission_id?: string;
+  execution_generation?: number;
+}
+
+export interface HermesLostRun {
+  admissionId: string;
+  executionGeneration: number;
+}
+
 export type HermesRunSnapshot =
   | HermesRunActiveSnapshot
   | HermesRunCompletedSnapshot
   | HermesRunFailedSnapshot
-  | HermesRunCancelledSnapshot;
+  | HermesRunCancelledSnapshot
+  | HermesRunInterruptedSnapshot
+  | HermesRunUnknownSnapshot;
 
 export interface HermesRequestOptions {
   signal?: AbortSignal;
@@ -133,6 +146,14 @@ export interface ApprovalResult {
   resolved?: number;
 }
 
+export interface HermesSessionChatOptions {
+  signal?: AbortSignal;
+  sessionKey?: string;
+  instructions?: string;
+  /** Receives the answer while Hermes writes it. Aborting the signal then stops the turn in Hermes. */
+  onText?: (text: string) => void;
+}
+
 export interface HermesRunsPort {
   readonly baseUrl?: string;
 
@@ -143,17 +164,20 @@ export interface HermesRunsPort {
   listSessions?(options?: ListHermesSessionsOptions): Promise<HermesSessionSummary[]>;
   createSession?(options?: CreateHermesSessionOptions): Promise<HermesSessionSummary>;
   getSession?(sessionId: string, signal?: AbortSignal): Promise<HermesSessionSummary>;
-  getSessionHistory?(sessionId: string, signal?: AbortSignal): Promise<HermesSessionHistory>;
+  /** Hermes moves a long chat to a new session when it compacts it. This returns the one to write to. */
+  getCurrentSessionId?(sessionId: string, signal?: AbortSignal): Promise<string>;
   chatSession?(
     sessionId: string,
     message: string,
-    options?: { signal?: AbortSignal; sessionKey?: string; instructions?: string },
+    options?: HermesSessionChatOptions,
   ): Promise<HermesSessionChatResult>;
   /** Keeps a task's worker session out of Hermes chat lists. Best effort: older Hermes may refuse. */
   hideSession?(sessionId: string, signal?: AbortSignal): Promise<void>;
   startRun(params: StartRunParams, signal?: AbortSignal): Promise<StartRunResult>;
   getRun(runId: string, options?: AbortSignal | HermesRequestOptions): Promise<HermesRunSnapshot>;
   stopRun(runId: string, options?: AbortSignal | HermesRequestOptions): Promise<{ run_id: string; status: "stopping" }>;
+  /** Tells Hermes that a run it lost in a restart will not finish. */
+  acknowledgeLostRun?(runId: string, lost: HermesLostRun, options?: HermesRequestOptions): Promise<void>;
   submitApproval(
     runId: string,
     choice: ApprovalChoice,

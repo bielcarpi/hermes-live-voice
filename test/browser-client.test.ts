@@ -197,7 +197,7 @@ describe("HermesLiveClient", () => {
       occurredAt: 200,
       error: {
         code: "task_state_unknown",
-        message: "Hermes Live cannot prove this task's outcome.",
+        message: "Hermes lost track of this task. Check whether it finished before you run it again.",
         recoverable: false,
       },
     });
@@ -1026,7 +1026,7 @@ describe("HermesLiveClient", () => {
   it("supports async same-origin URL providers without retaining gateway tokens in public state", async () => {
     const client = createClient({
       url: undefined,
-      webSocketUrlProvider: async () => "wss://dashboard.example/api/plugins/hermes-live/live?ticket=one-use",
+      webSocketUrlProvider: async () => "wss://dashboard.example/api/plugins/live-voice/live?ticket=one-use",
       token: undefined,
     });
     const connection = client.connect();
@@ -1043,7 +1043,7 @@ describe("HermesLiveClient", () => {
   it("accepts ephemeral loopback auth URLs from the dashboard host", async () => {
     const client = createClient({
       url: undefined,
-      webSocketUrlProvider: async () => "ws://127.0.0.1:3000/api/plugins/hermes-live/live?token=host-session",
+      webSocketUrlProvider: async () => "ws://127.0.0.1:3000/api/plugins/live-voice/live?token=host-session",
       token: undefined,
     });
     const connection = client.connect();
@@ -1350,6 +1350,28 @@ describe("HermesLiveAudio", () => {
     } finally {
       await audio.dispose();
     }
+  });
+
+  it("reports no error for the last sound of a voice session that has ended", async () => {
+    const client = audioClient();
+    client.sendAudio.mockImplementation(() => { throw new Error("Connect to Hermes Live before sending messages."); });
+    const node: Record<string, any> = {
+      connect: vi.fn(), disconnect: vi.fn(),
+      port: { postMessage: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    };
+    const audio = createAudio({
+      client,
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: vi.fn() }] }) },
+      audioContextFactory: () => new FakeAudioContext({}),
+      audioWorkletNodeFactory: () => node,
+    });
+    const errors = vi.fn();
+    audio.on("error", errors);
+    await audio.startMicrophone();
+    client.connected = false;
+    node.port.onmessage({ data: new Uint8Array(4) });
+    expect(errors).not.toHaveBeenCalled();
+    await audio.dispose();
   });
 
   it("stops a late microphone stream when disposed during permission", async () => {

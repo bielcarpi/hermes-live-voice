@@ -199,6 +199,12 @@ describe("HermesClient", () => {
     ],
     ["failed", { status: "failed", error: "Provider request failed." }, { status: "failed", error: "Hermes run failed." }],
     ["cancelled", { status: "cancelled" }, { status: "cancelled" }],
+    ["interrupted", { status: "interrupted" }, { status: "interrupted" }],
+    [
+      "lost",
+      { status: "unknown", admission_id: "adm_1", execution_generation: 3 },
+      { status: "unknown", admission_id: "adm_1", execution_generation: 3 },
+    ],
   ])("validates and normalizes a %s run snapshot", async (_label, statusFields, expectedStatusFields) => {
     const body = {
       object: "hermes.run",
@@ -314,6 +320,18 @@ describe("HermesClient", () => {
     const client = hermesClient();
 
     await expect(client.getRun("run_123")).rejects.toThrow("Hermes returned an invalid run snapshot");
+  });
+
+  it("acknowledges a lost run with the exact identity Hermes reported", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ object: "hermes.run", run_id: "run_123", status: "unknown" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await hermesClient().acknowledgeLostRun("run_123", { admissionId: "adm_1", executionGeneration: 3 });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toMatch(/\/v1\/runs\/run_123\/resolve-unknown$/u);
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ admission_id: "adm_1", execution_generation: 3 });
   });
 
   it("retains a bounded completion prefix and marks oversized upstream output", async () => {
@@ -502,8 +520,8 @@ describe("HermesClient", () => {
         object: "list",
         session_id: "api_123_tip",
         data: [
-          { role: "user", content: "Earlier question", private: "ignored" },
-          { role: "assistant", content: "Earlier answer" },
+          // Hermes adds rows of its own to a chat, such as this one after the first answer.
+          { role: "session_meta", content: null },
         ],
       }));
     vi.stubGlobal("fetch", fetchMock);
@@ -514,13 +532,7 @@ describe("HermesClient", () => {
       source: "api_server",
       title: "Voice session",
     });
-    await expect(client.getSessionHistory("api_123")).resolves.toEqual({
-      sessionId: "api_123_tip",
-      messages: [
-        { role: "user", content: "Earlier question" },
-        { role: "assistant", content: "Earlier answer" },
-      ],
-    });
+    await expect(client.getCurrentSessionId("api_123")).resolves.toBe("api_123_tip");
   });
 
   it("continues a persisted Hermes session using the session chat endpoint", async () => {
@@ -562,6 +574,132 @@ describe("HermesClient", () => {
       }),
     );
     expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ message: "Do the tests pass?" });
+  });
+
+  describe("a chat reply that is read aloud while Hermes writes it", () => {
+    const ask = async (events: Array<Record<string, unknown>> | ReadableStream<Uint8Array>, options = {}) => {
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({
+          object: "hermes.session",
+          session: { id: "session_123", model: "gpt-5.4-mini" },
+        }))
+        .mockResolvedValueOnce(jsonResponse({
+          features: {
+            session_resources: true, session_chat: true, session_chat_streaming: true,
+            model_options: true, session_model_lock: true,
+          },
+        }))
+        .mockResolvedValueOnce(events instanceof ReadableStream
+          ? new Response(events, { headers: { "content-type": "text/event-stream" } })
+          : sseResponse(events))
+        .mockImplementation(async () => jsonResponse({ object: "hermes.run.approval_response", run_id: "run_1", choice: "deny", resolved: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const heard: string[] = [];
+      const result = await hermesClient()
+        .chatSession("session_123", "Is it green?", { onText: (text) => heard.push(text), ...options })
+        .catch((error: unknown) => error);
+      return { heard, result };
+    };
+    const completed = { event: "assistant.completed", session_id: "session_tip", content: "Yes. All of it.", completed: true };
+
+    it("passes the text on as it arrives", async () => {
+      const { heard, result } = await ask([
+        { event: "run.started", run_id: "run_1" },
+        { event: "assistant.delta", delta: "Yes. " },
+        { event: "assistant.delta", delta: "All of it." },
+        completed,
+        { event: "run.completed", usage: { input_tokens: 5, output_tokens: 4, total_tokens: 9 } },
+      ], { instructions: "Answer briefly.", sessionKey: "agent:main:hermes-live:user:alice" });
+
+      expect(heard).toEqual(["Yes. ", "All of it."]);
+      expect(result).toEqual({
+        sessionId: "session_tip",
+        content: "Yes. All of it.",
+        usage: { input_tokens: 5, output_tokens: 4, total_tokens: 9 },
+      });
+      const [url, init] = fetchMock.mock.calls[2]!;
+      expect(url).toBe("http://127.0.0.1:8642/api/sessions/session_123/chat/stream");
+      expect(init).toMatchObject({
+        method: "POST",
+        headers: { accept: "text/event-stream", "X-Hermes-Session-Key": "agent:main:hermes-live:user:alice" },
+      });
+      expect(JSON.parse(String(init?.body))).toEqual({ message: "Is it green?", instructions: "Answer briefly." });
+    });
+
+    it("keeps what Hermes says before a tool apart from the answer", async () => {
+      const { heard } = await ask([
+        { event: "assistant.commentary", text: "Let me look." },
+        { event: "assistant.delta", delta: "One moment" },
+        { event: "assistant.commentary", text: "One moment", already_streamed: true },
+        { event: "assistant.delta", delta: "Yes." },
+        completed,
+      ]);
+      expect(heard.join("")).toBe("\n\nLet me look.\n\nOne moment\n\nYes.");
+    });
+
+    it("reads the finished answer when Hermes sends no text before it", async () => {
+      expect((await ask([completed])).heard).toEqual(["Yes. All of it."]);
+    });
+
+    it("refuses a command approval, because nobody can answer it by voice", async () => {
+      const { result } = await ask([
+        { event: "approval.request", run_id: "run_1", command: "rm -rf build" },
+        completed,
+      ]);
+      expect(result).toMatchObject({ content: "Yes. All of it." });
+      const [url, init] = fetchMock.mock.calls[3]!;
+      expect(url).toBe("http://127.0.0.1:8642/v1/runs/run_1/approval");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ choice: "deny", resolve_all: true });
+    });
+
+    it("stops the answer in Hermes when the user interrupts it", async () => {
+      const interrupt = new AbortController();
+      const encoder = new TextEncoder();
+      const events = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ event: "assistant.delta", run_id: "run_1", delta: "Yes" })}\n\n`));
+          interrupt.signal.addEventListener("abort", () => controller.error(interrupt.signal.reason));
+        },
+      });
+      const { result } = await ask(events, {
+        signal: interrupt.signal,
+        sessionKey: "agent:main:hermes-live:user:alice",
+        onText: () => interrupt.abort(new Error("The user is talking.")),
+      });
+      expect(result).toBeInstanceOf(Error);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+      const [url, init] = fetchMock.mock.calls[3]!;
+      expect(url).toBe("http://127.0.0.1:8642/v1/runs/run_1/stop");
+      expect(init).toMatchObject({
+        method: "POST",
+        headers: { "X-Hermes-Session-Key": "agent:main:hermes-live:user:alice" },
+      });
+    });
+
+    it("keeps an answer that is complete when the events after it cannot be read", async () => {
+      const encoder = new TextEncoder();
+      const { result } = await ask(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(completed)}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${"x".repeat(2_000_000)}`));
+          controller.close();
+        },
+      }));
+      expect(result).toMatchObject({ content: "Yes. All of it." });
+    });
+
+    it.each([
+      { name: "fails", events: [{ event: "run.failed", error: "secret detail" }], message: "Hermes could not finish this chat reply." },
+      { name: "is stopped", events: [{ event: "run.cancelled" }], message: "Hermes could not finish this chat reply." },
+      { name: "breaks off", events: [{ event: "assistant.delta", delta: "Yes" }], message: "Hermes ended the chat reply before it was complete." },
+      {
+        name: "stops short",
+        events: [{ ...completed, completed: false }],
+        message: "Hermes could not finish this chat reply.",
+      },
+    ])("reports a reply that $name", async ({ events, message }) => {
+      expect((await ask(events)).result).toEqual(new Error(message));
+    });
   });
 
   it("repairs current Hermes sessions that persisted the virtual profile model", async () => {
@@ -1073,6 +1211,12 @@ function hermesClient(overrides: Partial<ConstructorParameters<typeof HermesClie
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+function sseResponse(events: Array<Record<string, unknown>>): Response {
+  return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
 }
 
 function runResponse(body: Record<string, unknown>): Response {

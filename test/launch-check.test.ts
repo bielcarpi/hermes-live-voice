@@ -67,13 +67,14 @@ describe("launch-check", () => {
         tasks: { ok: true },
       }),
       pluginStatus: async () => ({
-        source: "/pkg/plugins/hermes-live",
-        target: "/home/alice/.hermes/plugins/hermes-live",
+        source: "/pkg/plugins/live-voice",
+        target: "/home/alice/.hermes/plugins/live-voice",
         installed: true,
         manifestFound: true,
         foreign: false,
+        managedByHermes: false,
         symlink: false,
-        enabledHint: "Run `hermes plugins enable hermes-live` after installation.",
+        enabledHint: "Run `hermes plugins enable live-voice` after installation.",
       }),
       pluginVersion: async () => PACKAGE_VERSION,
       serviceStatus: async () => ({
@@ -109,7 +110,10 @@ describe("launch-check", () => {
     }));
   });
 
-  it("rejects a stale installed plugin", async () => {
+  it.each([
+    { managedByHermes: false, command: "hermes-live upgrade" },
+    { managedByHermes: true, command: "hermes plugins update live-voice" },
+  ])("rejects a stale installed plugin and says to run $command", async ({ managedByHermes, command }) => {
     const config = loadConfig({
       HERMES_LIVE_PROVIDER: "openai",
       OPENAI_API_KEY: "openai-launch-secret",
@@ -126,16 +130,17 @@ describe("launch-check", () => {
         tasks: { ok: true },
       }),
       pluginStatus: async () => ({
-        source: "/pkg/plugins/hermes-live",
-        target: "/home/alice/.hermes/plugins/hermes-live",
+        source: "/pkg/plugins/live-voice",
+        target: "/home/alice/.hermes/plugins/live-voice",
         installed: true,
         manifestFound: true,
         foreign: false,
+        managedByHermes,
         symlink: false,
-        enabledHint: "Run `hermes plugins enable hermes-live` after installation.",
+        enabledHint: "Run `hermes plugins enable live-voice` after installation.",
       }),
       pluginVersion: async () => "0.0.0",
-    })).rejects.toThrow("Run `hermes-live upgrade`");
+    })).rejects.toThrow(`Run \`${command}\``);
   });
 
   it("requires the exact Hermes launch token", async () => {
@@ -169,13 +174,14 @@ describe("launch-check", () => {
         tasks: { ok: true },
       }),
       pluginStatus: async () => ({
-        source: "/pkg/plugins/hermes-live",
-        target: "/home/alice/.hermes/plugins/hermes-live",
+        source: "/pkg/plugins/live-voice",
+        target: "/home/alice/.hermes/plugins/live-voice",
         installed: true,
         manifestFound: true,
         foreign: false,
+        managedByHermes: false,
         symlink: false,
-        enabledHint: "Run `hermes plugins enable hermes-live` after installation.",
+        enabledHint: "Run `hermes plugins enable live-voice` after installation.",
       }),
       pluginVersion: async () => PACKAGE_VERSION,
       serviceStatus: async () => ({

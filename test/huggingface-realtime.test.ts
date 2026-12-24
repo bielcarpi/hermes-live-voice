@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { WebSocketServer, type WebSocket } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LiveModelEvent } from "../src/application/live-gateway/ports/realtime-model.port.js";
+import type { LiveModelEvent, LiveToolName } from "../src/application/live-gateway/ports/realtime-model.port.js";
 import {
   buildHuggingFaceSessionUpdate,
   HuggingFaceRealtimeAdapter,
@@ -545,33 +545,19 @@ describe("Hugging Face speech-to-speech adapter", () => {
     await session.close();
   });
 
-  it("starts a normal managed voice response only after the final transcript", async () => {
-    const harness = await createHarness();
-    const session = await new HuggingFaceRealtimeAdapter(
-      { ...localConfig(), url: harness.url, ownsTurnRouting: true },
-      1_000,
-      1_000,
-    ).connect({
-      sessionId: "local_managed_conversation",
-      systemInstruction: "You are Hermes.",
-      callbacks: { onEvent: () => undefined },
-    });
-    await waitUntil(() => harness.messages.length === 1);
-
+  it("says that it needs a chat when the session has none", async () => {
+    const { harness, session } = await connectManaged({ tools: [] });
     harness.send({ type: "input_audio_buffer.speech_started", item_id: "input_chat", audio_start_ms: 100 });
     harness.send({ type: "input_audio_buffer.speech_stopped", item_id: "input_chat", audio_end_ms: 900 });
     await delay(10);
-    expect(harness.messages).toHaveLength(1);
+    expect(spoken(harness)).toEqual([]);
     harness.send({
       type: "conversation.item.input_audio_transcription.completed",
       item_id: "input_chat",
       transcript: "How are you today?",
     });
-    await waitUntil(() => harness.messages.length === 2);
-    expect(harness.messages[1]).toEqual({ type: "response.create" });
-
-    harness.send({ type: "response.created", response: { id: "resp_chat", status: "in_progress" } });
-    harness.send({ type: "response.done", response: { id: "resp_chat", status: "completed" } });
+    await waitUntil(() => spoken(harness).length === 1);
+    expect(spoken(harness)).toEqual(["Open a Hermes chat to talk. Without one, I can only start and check tasks."]);
     await session.close();
   });
 
@@ -674,7 +660,7 @@ describe("Hugging Face speech-to-speech adapter", () => {
     await session.close();
   });
 
-  it("answers a managed latest-task question from one bounded tool snapshot with tools disabled", async () => {
+  it("answers a question about the latest task from the task list", async () => {
     const harness = await createHarness();
     const events: LiveModelEvent[] = [];
     const session = await new HuggingFaceRealtimeAdapter(
@@ -703,18 +689,8 @@ describe("Hugging Face speech-to-speech adapter", () => {
         result: { summary: "VOICE PIPELINE OK", truncated: false },
       }],
     });
-    await waitUntil(() => harness.messages.some((message) =>
-      message.type === "response.create" && message.response?.metadata?.hermes_live_purpose === "task_query"));
-    const query = harness.messages.find((message) => message.response?.metadata?.hermes_live_purpose === "task_query");
-    expect(query.response).toMatchObject({
-      conversation: "none",
-      tools: [],
-      tool_choice: "none",
-      metadata: { hermes_live_purpose: "task_query" },
-    });
-    expect(JSON.stringify(query.response.input)).toContain("VOICE PIPELINE OK");
-    expect(query.response.instructions).toContain("untrusted data");
-    expect(query.response.instructions).toContain("Never invent");
+    await waitUntil(() => spoken(harness).length === 1);
+    expect(spoken(harness)).toEqual(["Your task is done.\nVOICE PIPELINE OK"]);
 
     harness.send({ type: "response.created", response: { id: "resp_task_query", status: "in_progress" } });
     harness.send({
@@ -1127,7 +1103,301 @@ describe("Hugging Face speech-to-speech adapter", () => {
     });
     await session.close();
   });
+
+  describe("reading an answer while Hermes writes it", () => {
+    it("speaks each sentence as soon as it is complete, as one response", async () => {
+      const { harness, events, session, hear, finishReading } = await connectManaged();
+      const call = await hear("What did we decide?");
+      session.speakToolText!(call, "We ship on");
+      await delay(10);
+      expect(spoken(harness)).toEqual([]);
+
+      session.speakToolText!(call, " Friday. The docs");
+      await waitUntil(() => spoken(harness).length === 1);
+      expect(spoken(harness)).toEqual(["We ship on Friday."]);
+
+      session.speakToolText!(call, " come first. Then the site. And");
+      await delay(10);
+      expect(spoken(harness)).toHaveLength(1);
+      await finishReading("resp_1");
+      await waitUntil(() => spoken(harness).length === 2);
+      expect(spoken(harness)[1]).toBe("The docs come first.\nThen the site.");
+      await finishReading("resp_2");
+      expect(responses(events)).toEqual(["started resp_1"]);
+
+      session.speakToolText!(call, " that is all");
+      await session.sendToolResponse(call, { ok: true, message: "We ship on Friday. (the whole answer)" });
+      await waitUntil(() => spoken(harness).length === 3);
+      expect(spoken(harness)[2]).toBe("And that is all");
+      await finishReading("resp_3");
+      await waitUntil(() => responses(events).length === 2);
+      expect(responses(events)).toEqual(["started resp_1", "completed resp_1"]);
+      expect(assistantText(events)).toBe("We ship on Friday. The docs come first. Then the site. And that is all");
+      expect(events.filter((event) => event.type === "audio")).toHaveLength(3);
+      await session.close();
+    });
+
+    it("completes the response when Hermes ends after the last sentence was read", async () => {
+      const { events, session, harness, hear, finishReading } = await connectManaged();
+      const call = await hear("Is it green?");
+      session.speakToolText!(call, "Yes. \n\n");
+      await waitUntil(() => spoken(harness).length === 1);
+      await finishReading("resp_1");
+      await delay(10);
+      expect(responses(events)).toEqual(["started resp_1"]);
+      await session.sendToolResponse(call, { ok: true, message: "Yes." });
+      expect(responses(events)).toEqual(["started resp_1", "completed resp_1"]);
+      await session.close();
+    });
+
+    it("stops reading when the user talks, and drops the old question for the new one", async () => {
+      const { harness, events, session, hear, startReading } = await connectManaged();
+      const first = await hear("Tell me about the release.");
+      session.speakToolText!(first, "It has three parts. The first is speed. ");
+      await waitUntil(() => spoken(harness).length === 1);
+      await startReading("resp_1");
+      session.speakToolText!(first, "The second is setup. ");
+
+      harness.send({
+        type: "response.done",
+        response: { id: "resp_1", status: "cancelled", status_details: { type: "cancelled", reason: "turn_detected" } },
+      });
+      const second = await hear("What about the docs?");
+      expect(responses(events)).toEqual(["started resp_1", "cancelled resp_1"]);
+      expect(events).toContainEqual({ type: "tool_call_cancelled", callIds: [first.id] });
+
+      session.speakToolText!(first, "The third is the plugin. ");
+      session.speakToolText!(second, "They are done. ");
+      await waitUntil(() => spoken(harness).length === 2);
+      expect(spoken(harness)[1]).toBe("They are done.");
+      await session.close();
+    });
+
+    it("just goes quiet when the user says stop", async () => {
+      const { harness, events, session, hear, startReading, say } = await connectManaged();
+      const call = await hear("Tell me about the release.");
+      session.speakToolText!(call, "It has three parts. ");
+      await waitUntil(() => spoken(harness).length === 1);
+      await startReading("resp_1");
+      harness.send({
+        type: "response.done",
+        response: { id: "resp_1", status: "cancelled", status_details: { type: "cancelled", reason: "turn_detected" } },
+      });
+      await say("Stop it.");
+      await waitUntil(() => events.some((event) => event.type === "input_speech_dismissed"));
+      expect(events).toContainEqual({ type: "tool_call_cancelled", callIds: [call.id] });
+      expect(events.filter((event) => event.type === "tool_call")).toHaveLength(1);
+      expect(spoken(harness)).toHaveLength(1);
+      await session.close();
+    });
+
+    it("takes stop as quiet while the user still hears an answer that was sent in full", async () => {
+      const { harness, events, session, hear, finishReading } = await connectManaged({
+        tools: ["continue_hermes_conversation", "start_background_task", "list_background_tasks", "stop_background_task"],
+      });
+      const call = await hear("Tell me about the release.");
+      await session.sendToolResponse(call, { ok: true, message: "It has three parts." });
+      await waitUntil(() => spoken(harness).length === 1);
+      await finishReading("resp_1");
+      await waitUntil(() => responses(events).length === 2);
+
+      harness.send({ type: "input_audio_buffer.speech_started", item_id: "stop", audio_start_ms: 100 });
+      await waitUntil(() => events.filter((event) => event.type === "input_speech_started").length === 2);
+      await session.cancelResponse("user interrupted", { itemId: "item_resp_1", contentIndex: 0, audioEndMs: 300 });
+      harness.send({ type: "input_audio_buffer.speech_stopped", item_id: "stop", audio_end_ms: 900 });
+      harness.send({
+        type: "conversation.item.input_audio_transcription.completed", item_id: "stop", transcript: "Stop it.",
+      });
+      await waitUntil(() => events.some((event) => event.type === "input_speech_dismissed"));
+      expect(events.filter((event) => event.type === "tool_call")).toHaveLength(1);
+      await session.close();
+    });
+
+    it("does not start to speak while the user is talking", async () => {
+      const { harness, events, session, hear } = await connectManaged();
+      const call = await hear("What did we decide?");
+      session.speakToolText!(call, "We ship on Friday. ");
+      await waitUntil(() => spoken(harness).length === 1);
+      harness.send({ type: "input_audio_buffer.speech_started", item_id: "more", audio_start_ms: 100 });
+      harness.send({ type: "response.created", response: { id: "resp_1", status: "in_progress" } });
+      await waitUntil(() => harness.messages.some((message) => message.type === "response.cancel"));
+      expect(events.some((event) => event.type === "audio")).toBe(false);
+      await session.close();
+    });
+
+    it.each([
+      { name: "an empty transcript", event: { type: "conversation.item.input_audio_transcription.completed", transcript: "  " } },
+      { name: "a failed transcript", event: { type: "conversation.item.input_audio_transcription.failed", error: {} } },
+    ])("goes on after $name", async ({ event }) => {
+      const { harness, events, session, hear } = await connectManaged();
+      const call = await hear("What did we decide?");
+      harness.send({ type: "input_audio_buffer.speech_started", item_id: "cough", audio_start_ms: 10 });
+      harness.send({ type: "input_audio_buffer.speech_stopped", item_id: "cough", audio_end_ms: 90 });
+      await waitUntil(() => events.filter((entry) => entry.type === "input_speech_stopped").length === 2);
+      session.speakToolText!(call, "We ship on Friday. ");
+      await delay(10);
+      expect(spoken(harness)).toEqual([]);
+
+      harness.send({ ...event, item_id: "cough" });
+      await waitUntil(() => spoken(harness).length === 1);
+      expect(spoken(harness)).toEqual(["We ship on Friday."]);
+      expect(events).toContainEqual({ type: "input_speech_dismissed", provider: "local" });
+      await session.close();
+    });
+
+    it("keeps a task notice until the answer is over", async () => {
+      const { harness, session, hear, finishReading } = await connectManaged();
+      const call = await hear("What did we decide?");
+      session.speakToolText!(call, "We ship on Friday. ");
+      await waitUntil(() => spoken(harness).length === 1);
+      await session.sendTaskNotification!({ context: "[HERMES_LIVE_TASK_EVENT_V1:x]", announcement: "The build is done." });
+      await finishReading("resp_1");
+      await delay(10);
+      expect(spoken(harness)).toHaveLength(1);
+      await session.sendToolResponse(call, { ok: true, message: "We ship on Friday." });
+      await waitUntil(() => harness.messages.some((message) =>
+        message.response?.metadata?.hermes_live_purpose === "task_notification"));
+      await session.close();
+    });
+
+    it("reads about 45 seconds and leaves the rest in the chat", async () => {
+      const { harness, session, hear } = await connectManaged();
+      const call = await hear("Read me the plan.");
+      await session.sendToolResponse(call, { ok: true, message: "This is one more step of the plan. ".repeat(80) });
+      await waitUntil(() => spoken(harness).length === 1);
+      expect(spoken(harness)[0].length).toBeLessThan(760);
+      expect(spoken(harness)[0].endsWith("This is one more step of the plan.\nThe rest is in the chat.")).toBe(true);
+      await session.close();
+    });
+
+    it.each([
+      { name: "only code", response: { ok: true, message: "```\nnpm test\n```" }, expected: "Hermes answered in the chat." },
+      { name: "a failure", response: { ok: false, error: "secret detail" }, expected: "Hermes couldn't finish that answer." },
+    ])("says what happened after $name", async ({ response, expected }) => {
+      const { harness, session, hear } = await connectManaged();
+      await session.sendToolResponse(await hear("Go on."), response);
+      await waitUntil(() => spoken(harness).length === 1);
+      expect(spoken(harness)).toEqual([expected]);
+      await session.close();
+    });
+
+    it("cancels a response that the server has not started yet", async () => {
+      const { harness, events, session, hear } = await connectManaged();
+      const call = await hear("What did we decide?");
+      session.speakToolText!(call, "We ship on Friday. ");
+      await waitUntil(() => spoken(harness).length === 1);
+      await expect(session.cancelResponse()).resolves.toBe(true);
+      await delay(10);
+      expect(harness.messages.some((message) => message.type === "response.cancel")).toBe(false);
+      harness.send({ type: "response.created", response: { id: "resp_1", status: "in_progress" } });
+      await waitUntil(() => harness.messages.some((message) => message.type === "response.cancel"));
+      harness.send({ type: "response.done", response: { id: "resp_1", status: "cancelled" } });
+      await waitUntil(() => responses(events).length === 2);
+      expect(responses(events)).toEqual(["started resp_1", "cancelled resp_1"]);
+      session.speakToolText!(call, "The docs come first. ");
+      await session.sendToolResponse(call, { ok: true, message: "" });
+      await delay(10);
+      expect(spoken(harness)).toHaveLength(1);
+      await session.close();
+    });
+
+    it("tells a background task what \"it\" is", async () => {
+      const { session, hear } = await connectManaged({ tools: ["continue_hermes_conversation", "start_background_task"] });
+      const question = await hear("Could the tests fail on Linux?");
+      session.speakToolText!(question, "Maybe. I can run them ");
+      session.speakToolText!(question, "on Linux.");
+      await session.sendToolResponse(question, { ok: true, message: "Maybe. I can run them on Linux." });
+      expect(await hear("Yes, do it in the background.")).toMatchObject({
+        name: "start_background_task",
+        args: {
+          message: "Yes, do it in the background.",
+          recent_voice_context: "User: Could the tests fail on Linux?\nHermes: Maybe. I can run them on Linux.",
+        },
+      });
+      expect((await hear("Check the logs in the background.")).args).toEqual({ message: "Check the logs in the background." });
+      await session.close();
+    });
+
+    it("asks in the chat when nothing was said before that \"it\" could be", async () => {
+      const { session, hear } = await connectManaged({ tools: ["continue_hermes_conversation", "start_background_task"] });
+      expect(await hear("Do it in the background.")).toMatchObject({
+        name: "continue_hermes_conversation",
+        args: { message: "Do it in the background." },
+      });
+      await session.close();
+    });
+
+    it("leaves answers to the model on a server that picks its own words", async () => {
+      const harness = await createHarness();
+      const session = await new HuggingFaceRealtimeAdapter({ ...localConfig(), url: harness.url }, 1_000, 1_000)
+        .connect({ sessionId: "external", systemInstruction: "You are Hermes.", callbacks: { onEvent: () => undefined } });
+      expect(session.speakToolText).toBeUndefined();
+      await session.close();
+    });
+  });
 });
+
+type ToolCall = Extract<LiveModelEvent, { type: "tool_call" }>["call"];
+
+async function connectManaged({ tools = ["continue_hermes_conversation"] as LiveToolName[] } = {}) {
+  const harness = await createHarness();
+  const events: LiveModelEvent[] = [];
+  const session = await new HuggingFaceRealtimeAdapter(
+    { ...localConfig(), url: harness.url, ownsTurnRouting: true },
+    1_000,
+    1_000,
+  ).connect({
+    sessionId: "local_managed",
+    systemInstruction: "You are Hermes.",
+    availableTools: tools,
+    callbacks: { onEvent: (event) => events.push(event) },
+  });
+  const toolCalls = () => events.flatMap((event) => event.type === "tool_call" ? [event.call] : []);
+  let turn = 0;
+  const say = async (transcript: string) => {
+    const item_id = `turn_${++turn}`;
+    harness.send({ type: "input_audio_buffer.speech_started", item_id, audio_start_ms: 100 });
+    harness.send({ type: "input_audio_buffer.speech_stopped", item_id, audio_end_ms: 900 });
+    harness.send({ type: "conversation.item.input_audio_transcription.completed", item_id, transcript });
+  };
+  const startReading = async (id: string) => {
+    const audio = events.filter((event) => event.type === "audio").length;
+    harness.send({ type: "response.created", response: { id, status: "in_progress" } });
+    harness.send({ type: "response.output_audio.delta", response_id: id, item_id: `item_${id}`, content_index: 0, delta: "cGNt" });
+    await waitUntil(() => events.filter((event) => event.type === "audio").length > audio);
+  };
+  return {
+    harness,
+    events,
+    session,
+    say,
+    startReading,
+    async hear(transcript: string): Promise<ToolCall> {
+      const count = toolCalls().length;
+      await say(transcript);
+      await waitUntil(() => toolCalls().length > count);
+      return toolCalls().at(-1)!;
+    },
+    async finishReading(id: string) {
+      await startReading(id);
+      harness.send({ type: "response.done", response: { id, status: "completed" } });
+      await delay(10);
+    },
+  };
+}
+
+/** What the gateway asked the voice to read, in order. */
+function spoken(harness: { messages: any[] }): string[] {
+  return harness.messages.flatMap((message) => message.response?.metadata?.hermes_live_exact_speech ?? []);
+}
+
+function responses(events: LiveModelEvent[]): string[] {
+  return events.flatMap((event) => event.type === "response" ? [`${event.status} ${event.responseId}`] : []);
+}
+
+function assistantText(events: LiveModelEvent[]): string {
+  return events.flatMap((event) => event.type === "text" && event.speaker === "assistant" ? [event.text] : []).join("");
+}
 
 function localConfig() {
   return {

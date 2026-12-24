@@ -8,10 +8,9 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
-const configuredImage = process.env.HERMES_COMPATIBILITY_IMAGE;
-const image = configuredImage
-  ?? "nousresearch/hermes-agent:v2026.8.3@sha256:16788311e2fa3035456bdc1bafb8ec2b1777db64ebf020af9bb7eb73c3712c9e";
-const expectedVersion = process.env.HERMES_COMPATIBILITY_EXPECTED_VERSION ?? "0.20.0";
+const image = process.env.HERMES_COMPATIBILITY_IMAGE
+  ?? "nousresearch/hermes-agent:v1.1.0@sha256:33935c28e77a282086c6e976adb9887221b846fa7f8ef775a93b8b5d47f0c84e";
+const expectedVersion = process.env.HERMES_COMPATIBILITY_EXPECTED_VERSION ?? "1.1.0";
 const suffix = `${process.pid}-${Date.now()}`;
 const container = `hermes-live-compat-${suffix}`;
 const volume = `hermes-live-compat-${suffix}`;
@@ -20,16 +19,14 @@ let containerStarted = false;
 
 try {
   await docker(["version", "--format", "{{.Server.Version}}"]);
-  if (configuredImage && !configuredImage.includes("@sha256:")) {
-    await docker(["pull", configuredImage], { timeout: 600_000 });
-  }
+  await docker(["pull", "--quiet", image], { timeout: 600_000 });
   await docker(["volume", "create", volume]);
   await docker([
     "run",
     "--detach",
     "--name", container,
     "--volume", `${volume}:/opt/data`,
-    "--volume", `${resolve(root, "plugins/hermes-live")}:/repo-plugin:ro`,
+    "--volume", `${resolve(root, "plugins/live-voice")}:/repo-plugin:ro`,
     "--env", "API_SERVER_ENABLED=true",
     "--env", "API_SERVER_HOST=127.0.0.1",
     "--env", "API_SERVER_PORT=8642",
@@ -47,16 +44,16 @@ try {
   if (!version || (expectedVersion !== "*" && version !== expectedVersion)) {
     throw new Error(`Expected Hermes Agent v${expectedVersion}, received ${version ?? "unknown"}.`);
   }
-  if (expectedVersion === "*" && compareVersions(version, "0.18.2") < 0) {
-    throw new Error(`Hermes Agent v${version} is older than the supported minimum, v0.18.2.`);
+  if (expectedVersion === "*" && compareVersions(version, "1.1.0") < 0) {
+    throw new Error(`Hermes Agent v${version} is older than the supported minimum, v1.1.0.`);
   }
 
   await dockerExec(["mkdir", "-p", "/opt/data/plugins"]);
-  await dockerExec(["cp", "-R", "/repo-plugin", "/opt/data/plugins/hermes-live"]);
-  await dockerExec(["chmod", "-R", "a+rX", "/opt/data/plugins/hermes-live"]);
-  await dockerExec(["hermes", "plugins", "enable", "hermes-live"]);
+  await dockerExec(["cp", "-R", "/repo-plugin", "/opt/data/plugins/live-voice"]);
+  await dockerExec(["chmod", "-R", "a+rX", "/opt/data/plugins/live-voice"]);
+  await dockerExec(["hermes", "plugins", "enable", "live-voice"]);
   const pluginList = JSON.parse(await dockerExec(["hermes", "plugins", "list", "--json"], { stdoutOnly: true }));
-  const plugin = pluginList.find((entry) => entry?.name === "hermes-live");
+  const plugin = pluginList.find((entry) => entry?.name === "live-voice");
   if (!plugin) throw new Error("Hermes did not discover the bundled plugin.");
   if (plugin.status !== "enabled") throw new Error(`Hermes reported plugin status ${String(plugin.status)}.`);
   if (plugin.version !== packageJson.version) {
@@ -70,7 +67,7 @@ try {
       "print(json.dumps(_discover_dashboard_plugins(), default=list))",
     ].join(";"),
   ], { stdoutOnly: true }));
-  const dashboardPlugin = dashboardPlugins.find((entry) => entry?.name === "hermes-live");
+  const dashboardPlugin = dashboardPlugins.find((entry) => entry?.name === "live-voice");
   if (!dashboardPlugin) throw new Error("Hermes Dashboard did not discover the bundled plugin.");
   if (dashboardPlugin.version !== packageJson.version) {
     throw new Error(`Dashboard plugin v${String(dashboardPlugin.version)} does not match package v${packageJson.version}.`);
@@ -79,49 +76,64 @@ try {
     throw new Error("Hermes Dashboard rejected the Live Voice chat slot or backend.");
   }
 
-  // Hermes Desktop and the Webapp load the plugin from desktop/plugin.js (checked from v1.0.4).
-  const desktopHalf = (await dockerExec([
-    "python", "-c",
-    [
-      "import json, tempfile",
-      "from pathlib import Path",
-      "try:",
-      "    from hermes_cli.desktop_plugin_halves import materialize_desktop_half, read_package_marker",
-      "except ModuleNotFoundError:",
-      "    print('absent')",
-      "    raise SystemExit",
-      "root = Path(tempfile.mkdtemp())",
-      "copied = materialize_desktop_half(Path('/opt/data/plugins/hermes-live'), root, 'hermes-live')",
-      "assert copied and (copied / 'plugin.js').is_file(), 'Desktop half was not copied'",
-      "assert read_package_marker(copied), 'Desktop half has no package marker'",
-      "print('copied')",
-    ].join("\n"),
-  ], { stdoutOnly: true })).trim();
-  if (desktopHalf !== "copied" && compareVersions(version, "1.0.4") >= 0) {
-    throw new Error(`Hermes v${version} did not load the Desktop half: ${desktopHalf}.`);
-  }
+  // Hermes Desktop and the Webapp load the plugin from desktop/plugin.js.
+  await python([
+    "import tempfile",
+    "from pathlib import Path",
+    "from hermes_cli.desktop_plugin_halves import materialize_desktop_half, read_package_marker",
+    "root = Path(tempfile.mkdtemp())",
+    "copied = materialize_desktop_half(Path('/opt/data/plugins/live-voice'), root, 'live-voice')",
+    "assert copied and (copied / 'plugin.js').is_file(), 'Desktop half was not copied'",
+    "assert read_package_marker(copied), 'Desktop half has no package marker'",
+  ]);
 
-  const authModule = (await dockerExec([
-    "python", "-c",
-    [
-      "import importlib",
-      "for name in ('hermes_cli.web_server_chat', 'hermes_cli.web_server'):",
-      "    try:",
-      "        module = importlib.import_module(name)",
-      "    except ModuleNotFoundError as exc:",
-      "        if exc.name != name: raise",
-      "        continue",
-      "    assert callable(getattr(module, '_ws_auth_ok', None)), 'Dashboard auth helper missing'",
-      "    assert callable(getattr(module, '_ws_request_is_allowed', None)), 'Dashboard boundary helper missing'",
-      "    print(name)",
-      "    break",
-      "else:",
-      "    raise RuntimeError('Dashboard WebSocket auth module missing')",
-    ].join("\n"),
+  // The relay gets its gateway from Hermes's own settings.
+  await python([
+    "import importlib.util",
+    "from pathlib import Path",
+    "from agent.secret_scope import build_profile_secret_scope, set_secret_scope",
+    "home = Path('/tmp/relay-home')",
+    "home.mkdir()",
+    "(home / '.env').write_text('HERMES_LIVE_URL=\"http://127.0.0.1:8793\"\\nHERMES_LIVE_AUTH_TOKEN=\"relay-token\"\\n')",
+    "spec = importlib.util.spec_from_file_location('relay', '/opt/data/plugins/live-voice/dashboard/plugin_api.py')",
+    "relay = importlib.util.module_from_spec(spec)",
+    "import sys; sys.modules['relay'] = relay",
+    "spec.loader.exec_module(relay)",
+    "assert relay._gateway_url() == 'http://127.0.0.1:8788', relay._gateway_url()",
+    "set_secret_scope(build_profile_secret_scope(home))",
+    "assert relay._gateway_url() == 'http://127.0.0.1:8793', relay._gateway_url()",
+    "assert relay._gateway_token() == 'relay-token'",
+  ]);
+
+  await python([
+    "from hermes_cli.plugins import discover_plugins, get_plugin_manager",
+    "discover_plugins()",
+    "plugin = get_plugin_manager()._plugins['live-voice']",
+    "assert plugin.enabled and not plugin.error, plugin.error",
+  ]);
+
+  // The catalog runs the same command on a submission.
+  const validation = await dockerExec(["hermes", "plugins", "validate", "--require-sdk", "/opt/data/plugins/live-voice"]);
+  if (process.env.HERMES_COMPATIBILITY_VERBOSE) console.log(validation.trim());
+
+  const authModule = (await python([
+    "import importlib",
+    "for name in ('hermes_cli.web_server_chat', 'hermes_cli.web_server'):",
+    "    try:",
+    "        module = importlib.import_module(name)",
+    "    except ModuleNotFoundError as exc:",
+    "        if exc.name != name: raise",
+    "        continue",
+    "    assert callable(getattr(module, '_ws_auth_ok', None)), 'Dashboard auth helper missing'",
+    "    assert callable(getattr(module, '_ws_request_is_allowed', None)), 'Dashboard boundary helper missing'",
+    "    print(name)",
+    "    break",
+    "else:",
+    "    raise RuntimeError('Dashboard WebSocket auth module missing')",
   ])).trim();
 
   console.log(
-    `Hermes compatibility smoke ok: Agent v${version}, current capabilities, agent/Dashboard${desktopHalf === "copied" ? "/Desktop" : ""} plugin v${plugin.version}, and auth helpers in ${authModule}.`,
+    `Hermes compatibility smoke ok: Agent v${version}, plugin v${plugin.version} in the agent, Dashboard and Desktop, relay settings, catalog validation, and auth helpers in ${authModule}.`,
   );
 } catch (error) {
   if (containerStarted) {
@@ -189,6 +201,10 @@ function assertCapabilities(capabilities) {
 
 async function dockerExec(args, options) {
   return await docker(["exec", container, ...args], options);
+}
+
+async function python(lines) {
+  return await dockerExec(["python", "-c", lines.join("\n")], { stdoutOnly: true });
 }
 
 async function docker(args, options = {}) {

@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
@@ -9,6 +9,7 @@ import {
   LOCAL_FUNCTIONAL_PROVIDER_SMOKE_TIMEOUT_MS,
   runLiveProviderSmoke,
 } from "../live-provider-smoke.js";
+import { classifyHermesVersion, HERMES_COMPATIBILITY, parseHermesVersion } from "../hermes-compatibility.js";
 import { buildReadinessReport, type ReadinessReport } from "../readiness.js";
 import {
   readManagedConfig,
@@ -16,10 +17,17 @@ import {
   writeManagedConfig,
   type ManagedConfigValues,
 } from "./managed-config.js";
-import { assertPluginFolderIsOurs, installHermesPlugin, type PluginInstallStatus } from "./plugin-installer.js";
+import {
+  assertPluginFolderIsOurs,
+  installHermesPlugin,
+  PLUGIN_ID,
+  removeFormerPlugin,
+  type PluginInstallStatus,
+} from "./plugin-installer.js";
 import { findExecutable, runCommand, type CommandRunner } from "./process.js";
 import { runServiceAction, type ServiceStatus } from "./service-manager.js";
 import {
+  MIN_MANAGED_LOCAL_MEMORY_BYTES,
   localVoiceStartupProgress,
   probeLocalVoiceEndpoint,
   resolveLocalVoiceCommand,
@@ -33,6 +41,7 @@ import {
 } from "./gateway-probe.js";
 import {
   ensureHermesApiEnvironment,
+  ensurePluginEnvironment,
   generateHermesApiKey,
   isDefaultLocalHermesApi,
   resolveHermesHome,
@@ -42,6 +51,7 @@ const MAX_LEGACY_ENV_BYTES = 64 * 1024;
 const DEFAULT_GATEWAY_READY_TIMEOUT_MS = 15_000;
 const DEFAULT_LOCAL_PROVIDER_READY_TIMEOUT_MS = 30 * 60 * 1_000;
 const DEFAULT_HERMES_API_READY_TIMEOUT_MS = 45_000;
+const HERMES_PLUGIN_TIMEOUT_MS = 180_000;
 const DEFAULT_GATEWAY_PORT = 8788;
 const MAX_GATEWAY_PORT_CANDIDATES = 20;
 const MAX_LOCAL_VOICE_PORT_CANDIDATES = 20;
@@ -157,13 +167,14 @@ export async function runSetup(
     ?? (env.HERMES_HOME ? join(hermesHome, "hermes-live", "config.env") : undefined);
   const pluginsDir = options.pluginsDir ?? join(hermesHome, "plugins");
   await assertPluginFolderIsOurs({ dir: pluginsDir });
-  const existing = await readManagedConfig({ path: managedConfigPath, home });
-  const legacy = await readLegacyHermesEnvironment(hermesHome);
-  const inherited = firstDefinedEnvironment(env, existing.values, legacy);
-  const provider = selectProvider(options, inherited);
   const hermesCommand = options.hermesCommand
     ? await findCommand(options.hermesCommand, env)
     : await findCommand("hermes", env);
+  if (hermesCommand) await assertSupportedHermes(hermesCommand, runner, env);
+  const existing = await readManagedConfig({ path: managedConfigPath, home });
+  const legacy = await readLegacyHermesEnvironment(hermesHome);
+  const inherited = firstDefinedEnvironment(env, existing.values, legacy);
+  const provider = await selectProvider(options, inherited, dependencies);
   const hermesUrl = options.hermesUrl ?? inherited.HERMES_BASE_URL ?? "http://127.0.0.1:8642";
   const canManageHermesGateway = options.service
     && isDefaultLocalHermesApi(hermesUrl)
@@ -273,13 +284,23 @@ export async function runSetup(
   }
 
   const configPath = await writeManagedConfig(values, { path: managedConfigPath, home });
-  const plugin = await installHermesPlugin({
-    ...(pluginsDir ? { dir: pluginsDir } : {}),
-    mode: "copy",
-    force: true,
-  });
-  const hermesCli = await enableHermesPlugin(options, env, runner, findCommand, hermesCommand);
   const config = loadConfig({ ...env, ...values });
+  await ensurePluginEnvironment(hermesHome, {
+    url: gatewayOrigin(config.server.host, config.server.port),
+    ...(config.server.authToken ? { authToken: config.server.authToken } : {}),
+  });
+  const plugin = await installHermesPlugin({ dir: pluginsDir, mode: "copy", force: true });
+  // Before enabling: Hermes refuses the new plugin's tool while the old plugin still has it.
+  const replacedFormerPlugin = await removeFormerPlugin(
+    { dir: pluginsDir },
+    hermesCommand && options.enablePlugin && options.pluginsDir === undefined
+      ? (pluginId) => runner(hermesCommand, ["plugins", "remove", pluginId], { env, timeoutMs: HERMES_PLUGIN_TIMEOUT_MS })
+      : undefined,
+  );
+  if (replacedFormerPlugin) {
+    dependencies.progress?.("The plugin is now called live-voice. Removed the old hermes-live plugin.");
+  }
+  const hermesCli = await enableHermesPlugin(options, env, runner, findCommand, hermesCommand);
   const hermesGateway = canManageHermesGateway && hermesCommand
     ? await ensureHermesGatewayReady(config, {
       command: hermesCommand,
@@ -455,7 +476,7 @@ export function printSetupHelp(): void {
 Configure voice, install the Hermes plugin, verify both runtimes, and start the gateway.
 
 Options:
-  --provider <openai|gemini|local|mock>  Provider (default: existing config, available hosted key, or OpenAI)
+  --provider <openai|gemini|local|mock>  Voice (default: the configured one, or setup asks)
   --hermes-url <url>               Hermes API Server URL
   --config <path>                  Managed config path
   --plugins-dir <path>             Hermes plugins directory
@@ -490,16 +511,40 @@ function printSetupReport(report: SetupReport): void {
   }
 }
 
-function selectProvider(
+async function selectProvider(
   options: SetupOptions,
   inherited: Record<string, string | undefined>,
-): RealtimeProvider {
+  dependencies: SetupDependencies,
+): Promise<RealtimeProvider> {
   if (options.provider) return options.provider;
   const configured = inherited.HERMES_LIVE_PROVIDER;
   if (configured === "local" || configured === "gemini" || configured === "openai" || configured === "mock") return configured;
-  if (inherited.OPENAI_API_KEY) return "openai";
-  if (inherited.GEMINI_API_KEY || inherited.GOOGLE_API_KEY) return "gemini";
-  return "openai";
+  const detected = inherited.OPENAI_API_KEY
+    ? "openai"
+    : inherited.GEMINI_API_KEY || inherited.GOOGLE_API_KEY ? "gemini" : undefined;
+  const canAsk = !options.nonInteractive && !options.json && (dependencies.prompt || stdin.isTTY);
+  if (!canAsk) return detected ?? "openai";
+
+  const memoryBytes = dependencies.totalMemoryBytes ?? totalmem();
+  const choices: { provider: RealtimeProvider; label: string }[] = [
+    ...(supportsManagedLocalService(dependencies) && memoryBytes >= MIN_MANAGED_LOCAL_MEMORY_BYTES
+      ? [{ provider: "local" as const, label: "This Mac. Private and free. Downloads about 3 GB." }]
+      : []),
+    { provider: "openai", label: "OpenAI Realtime. Needs an OpenAI API key." },
+    { provider: "gemini", label: "Gemini Live. Needs a Gemini API key." },
+  ];
+  const preselected = Math.max(0, choices.findIndex((choice) => choice.provider === detected));
+  const question = [
+    "Which voice do you want to use?",
+    ...choices.map((choice, index) => `  ${index + 1}. ${choice.label}`),
+    `Type a number [${preselected + 1}]: `,
+  ].join("\n");
+  const ask = dependencies.prompt ?? promptText;
+  for (;;) {
+    const answer = (await ask(question)).trim();
+    const choice = choices[answer === "" ? preselected : Number(answer) - 1];
+    if (choice) return choice.provider;
+  }
 }
 
 async function requireSecret(
@@ -532,6 +577,17 @@ async function requireTextValue(
   return value;
 }
 
+/** Runs before setup changes anything: an older Hermes skips this plugin, and setup removes the previous one. */
+async function assertSupportedHermes(command: string, runner: CommandRunner, env: NodeJS.ProcessEnv): Promise<void> {
+  const result = await runner(command, ["--version"], { env, timeoutMs: HERMES_PLUGIN_TIMEOUT_MS }).catch(() => undefined);
+  const version = parseHermesVersion(result?.stdout ?? "");
+  if (classifyHermesVersion(version) !== "unsupported") return;
+  throw new Error(
+    `Live Voice needs Hermes Agent ${HERMES_COMPATIBILITY.minimumVersion} or newer, and you have ${version}. `
+    + "Run `hermes update`, then run this again. Nothing was changed.",
+  );
+}
+
 async function enableHermesPlugin(
   options: SetupOptions,
   env: NodeJS.ProcessEnv,
@@ -547,10 +603,11 @@ async function enableHermesPlugin(
     return {
       enabled: false,
       skipped: false,
-      error: "Hermes CLI was not found. Install Hermes or pass --hermes-command, then run `hermes plugins enable hermes-live`.",
+      error: "Hermes CLI was not found. Install Hermes or pass --hermes-command, then run `hermes plugins enable live-voice`.",
     };
   }
-  const result = await runner(command, ["plugins", "enable", "hermes-live"], { env });
+  // A fresh Hermes first installs its own default plugins, and this command waits for them.
+  const result = await runner(command, ["plugins", "enable", PLUGIN_ID], { env, timeoutMs: HERMES_PLUGIN_TIMEOUT_MS });
   if (result.code !== 0) {
     return {
       command,
@@ -850,7 +907,7 @@ function setupNextSteps(input: {
 }): string[] {
   const steps: string[] = [];
   if (!input.hermesCli.enabled && !input.hermesCli.skipped) {
-    steps.push(input.hermesCli.error ?? "Run `hermes plugins enable hermes-live`.");
+    steps.push(input.hermesCli.error ?? "Run `hermes plugins enable live-voice`.");
   }
   if (!input.readiness.hermes.ok) {
     const readinessError = String(input.readiness.hermes.error ?? "Hermes API unavailable");

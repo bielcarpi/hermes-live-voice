@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { Server as HttpServer } from "node:http";
+import { Server as HttpServer, get as httpGet } from "node:http";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -282,6 +282,81 @@ describe("HTTP server", () => {
       method: "POST",
       body: JSON.stringify({ title: "", extra: true }),
     }).then((response) => response.status)).toBe(400);
+  });
+
+  it("lists, reads, and stops background tasks without a voice session", async () => {
+    const running = transitionTask(
+      transitionTask(createTaskRecord({ ownerIdentity: "test", title: "Audit", input: "Audit" }), "dispatching"),
+      "running",
+      { runId: "run_private" },
+    );
+    const done = { ...transitionTask(running, "completed", { output: "Full  result" }), taskId: `task_${"d".repeat(32)}` };
+    const taskSupervisor = {
+      registerOwner: vi.fn(() => "owner_test"),
+      initialize: vi.fn(async () => undefined),
+      close: vi.fn(async () => undefined),
+      health: vi.fn(async () => undefined),
+      listActive: vi.fn(async () => [running]),
+      list: vi.fn(async () => [done, running]),
+      get: vi.fn(async (_ownerId: string, taskId: string) => [running, done].find((task) => task.taskId === taskId)),
+      stop: vi.fn(async () => transitionTask(running, "stopping")),
+    } as unknown as TaskSupervisorRuntime;
+    const server = await startServer({
+      config: testConfig(),
+      hermes: fakeHermes(),
+      liveModel: new MockLiveAdapter(),
+      taskSupervisor,
+      logger: fakeLogger(),
+    });
+    openServers.push(server);
+
+    const listed = await fetch(`${server.url}/v1/tasks`).then((response) => response.json());
+    expect(listed.tasks.map((task: { taskId: string; state: string }) => [task.taskId, task.state]))
+      .toEqual([[running.taskId, "running"], [done.taskId, "completed"]]);
+    expect(JSON.stringify(listed)).not.toContain("run_private");
+    expect(listed.tasks[1].result).toMatchObject({ summary: "Full result", truncated: true });
+
+    const read = await fetch(`${server.url}/v1/tasks/${done.taskId}`).then((response) => response.json());
+    expect(read.task.result).toMatchObject({ output: "Full  result", truncated: false });
+
+    const stopUrl = `${server.url}/v1/tasks/${running.taskId}/stop`;
+    const stopped = await fetch(stopUrl, { method: "POST" });
+    expect(stopped.status).toBe(202);
+    await expect(stopped.json()).resolves.toMatchObject({ task: { taskId: running.taskId, state: "stopping" } });
+    expect(taskSupervisor.stop).toHaveBeenCalledExactlyOnceWith("owner_test", running.taskId, "stopped by the user");
+
+    const status = (url: string, init?: RequestInit) => fetch(url, init).then((response) => response.status);
+    expect(await status(stopUrl)).toBe(405);
+    expect(await status(stopUrl, { method: "POST", headers: { origin: "https://elsewhere.example" } })).toBe(403);
+    expect(await status(`${server.url}/v1/tasks/task_${"0".repeat(32)}/stop`, { method: "POST" })).toBe(404);
+    expect(await status(`${server.url}/v1/tasks/nonsense`)).toBe(404);
+    expect(await status(`${server.url}/v1/tasks?limit=0`)).toBe(400);
+    expect(taskSupervisor.stop).toHaveBeenCalledOnce();
+  });
+
+  it("answers only to its own name when it has no token", async () => {
+    const start = async (overrides: Parameters<typeof testConfig>[0] = {}) => {
+      const server = await startServer({
+        config: testConfig(overrides),
+        hermes: fakeHermes(),
+        liveModel: new MockLiveAdapter(),
+        logger: fakeLogger(),
+      });
+      openServers.push(server);
+      return Number(new URL(server.url).port);
+    };
+    const port = await start();
+    // A page on a domain that its owner has pointed at 127.0.0.1.
+    for (const path of ["/ready", "/v1/capabilities", "/v1/conversations", "/v1/tasks"]) {
+      expect(await statusWithHost(port, path, `evil.example:${port}`)).toBe(403);
+    }
+    expect(await statusWithHost(port, "/health", "evil.example")).toBe(200);
+    for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`, `host.docker.internal:${port}`]) {
+      expect(await statusWithHost(port, "/v1/capabilities", host)).toBe(200);
+    }
+    const proxied = await start({ server: { allowOrigin: "https://voice.example.com" } });
+    expect(await statusWithHost(proxied, "/v1/capabilities", "voice.example.com")).toBe(200);
+    expect(await statusWithHost(proxied, "/v1/capabilities", "evil.example")).toBe(403);
   });
 
   it("keeps approvals fail-closed even when Hermes advertises targeted responses", async () => {
@@ -743,7 +818,7 @@ describe("HTTP server", () => {
     await expect(post.json()).resolves.toMatchObject({ status: "method_not_allowed" });
   });
 
-  it("keeps health public but protects readiness, capabilities, and conversations when auth is configured", async () => {
+  it("keeps health public but protects everything else when auth is configured", async () => {
     const server = await startServer({
       config: testConfig({ server: { authToken: "secret-token" } }),
       hermes: fakeHermes(),
@@ -756,6 +831,9 @@ describe("HTTP server", () => {
     expect(await fetch(`${server.url}/ready`).then((res) => res.status)).toBe(401);
     expect(await fetch(`${server.url}/v1/capabilities`).then((res) => res.status)).toBe(401);
     expect(await fetch(`${server.url}/v1/conversations`).then((res) => res.status)).toBe(401);
+    expect(await fetch(`${server.url}/v1/tasks`).then((res) => res.status)).toBe(401);
+    expect(await fetch(`${server.url}/v1/tasks/task_${"0".repeat(32)}/stop`, { method: "POST" })
+      .then((res) => res.status)).toBe(401);
     expect(await fetch(`${server.url}/v1/capabilities?token=secret-token`).then((res) => res.status)).toBe(401);
 
     const authorized = await fetch(`${server.url}/v1/capabilities`, {
@@ -1012,4 +1090,14 @@ function fakeLogger(): Logger {
     warn: vi.fn(),
     error: vi.fn(),
   };
+}
+
+/** fetch doesn't let a test choose the Host header. */
+function statusWithHost(port: number, path: string, host: string): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    httpGet({ host: "127.0.0.1", port, path, headers: { host } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on("error", reject);
+  });
 }

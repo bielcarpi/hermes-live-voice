@@ -16,10 +16,12 @@ import type {
   LiveToolName,
 } from "../../../application/live-gateway/ports/realtime-model.port.js";
 import {
-  buildLocalConversationResponse,
+  answerLocalTaskQuestion,
   buildLocalExactSpeechResponse,
-  buildLocalTaskQuestionResponse,
   isClearLocalWorkRequest,
+  refersToEarlierTurn,
+  isLocalHushRequest,
+  localRestIsInChat,
   localRoutedAction,
   matchLocalStoppableTask,
   selectLocalFinishedTask,
@@ -31,6 +33,7 @@ import {
   buildOpenAITaskNotificationResponse,
   normalizeOpenAIRealtimeEvent,
 } from "./openai-realtime.adapter.js";
+import { SpokenText, speakable } from "./spoken-text.js";
 
 // The upstream pipeline runs internally at 16 kHz, but its published
 // OpenAI-Realtime schema accepts PCM at 24 kHz and resamples at the boundary.
@@ -45,8 +48,12 @@ const LOCAL_MAX_EVENT_BYTES = 16 * 1024 * 1024;
 const LOCAL_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const LOCAL_MAX_QUEUED_RESPONSES = 32;
 const LOCAL_MAX_HANDLED_TOOL_CALLS = 4_096;
+const LOCAL_TRANSCRIPT_TIMEOUT_MS = 15_000;
 const LOCAL_MAX_BUFFERED_ASSISTANT_TEXT_EVENTS = 256;
 const LOCAL_MAX_BUFFERED_ASSISTANT_TEXT_CHARS = 20_000;
+// About 45 seconds of speech. The whole answer stays in the Hermes chat.
+const LOCAL_MAX_SPOKEN_ANSWER_CHARS = 700;
+const LOCAL_MAX_EXCHANGE_CHARS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const DEFAULT_CLOSE_TIMEOUT_MS = 4_000;
 export const DEFAULT_LOCAL_RESPONSE_TIMEOUT_MS = 120_000;
@@ -56,6 +63,23 @@ interface LocalResponseRequest {
   input?: unknown;
   response?: Record<string, unknown>;
   kind?: "conversation" | "task_notification";
+  reply?: SpokenReply;
+}
+
+/** Hermes's answer to one question, read aloud while Hermes still writes it. */
+interface SpokenReply {
+  callId: string;
+  text: SpokenText;
+  received: boolean;
+  finished: boolean;
+  silent: boolean;
+  /** Sentences that wait for the voice. */
+  sentences: string[];
+  acceptedChars: number;
+  /** What the voice is reading now. */
+  reading: string;
+  /** Set once clients know that this answer has started. */
+  responseId?: string;
 }
 
 /**
@@ -205,7 +229,18 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
   private responseProducedToolCall = false;
   private readonly bufferedAssistantText: Extract<LiveModelEvent, { type: "text" }>[] = [];
   private bufferedAssistantTextChars = 0;
+  private reply?: SpokenReply;
+  /** What was last said in the chat, for a task that only says "do that". */
+  private lastExchange?: { callId: string; user: string; hermes: string };
+  /** The answer that the current provider response reads. */
+  private reading?: SpokenReply;
+  private cancelWhenCreated = false;
+  private speechInterrupted = false;
+  private lastRoutedItemId?: string;
   private responseTimeout?: ReturnType<typeof setTimeout>;
+  private transcriptTimeout?: ReturnType<typeof setTimeout>;
+  /** Only the managed voice reads text as it is. Other servers put answers into their own words. */
+  readonly speakToolText?: (call: LiveToolCall, text: string) => void;
   private providerClosedAt?: number;
   private closing = false;
   private ready = false;
@@ -219,6 +254,7 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     private readonly responseTimeoutMs: number,
     private readonly pipelineReleaseGraceMs: number,
   ) {
+    if (config.ownsTurnRouting) this.speakToolText = (call, text) => this.readAnswer(call, text);
     ws.on("message", (raw) => this.handleMessage(raw));
     ws.on("error", (error) => callbacks.onError?.(error));
     ws.on("close", (code, reason) => {
@@ -248,13 +284,8 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
   }
 
   async sendText(text: string): Promise<void> {
-    const action = this.config.ownsTurnRouting ? this.routedAction(text) : undefined;
-    if (action) {
-      this.sendJson({
-        type: "conversation.item.create",
-        item: { type: "message", role: "user", content: [{ type: "input_text", text }] },
-      });
-      this.emitSyntheticToolCall(action);
+    if (this.config.ownsTurnRouting) {
+      this.routeManagedTurn(text);
       return;
     }
     this.schedule({
@@ -276,10 +307,26 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     return true;
   }
 
-  async cancelResponse(_reason?: string, _truncate?: RealtimeResponseTruncation): Promise<boolean> {
-    if (!this.responsePending && !this.responseActive) return false;
-    this.sendJson({ type: "response.cancel" });
+  async cancelResponse(_reason?: string, truncate?: RealtimeResponseTruncation): Promise<boolean> {
+    // The provider sends speech faster than it plays. Clients report where playback
+    // stopped only if the user could still hear something.
+    if (truncate && (this.inputSpeechActive || this.implicitResponsePending)) this.speechInterrupted = true;
+    const speaking = this.responsePending || this.responseActive;
+    if (!speaking && !this.reply?.responseId) return false;
+    // A cancel that arrives before the response exists would drop it without a word.
+    if (this.responseActive) this.sendJson({ type: "response.cancel" });
+    else if (this.responsePending) this.cancelWhenCreated = true;
+    this.silenceReply();
     return true;
+  }
+
+  private readAnswer(call: LiveToolCall, text: string): void {
+    this.rememberAnswer(call.id, text);
+    const reply = this.reply;
+    if (!reply || reply.callId !== call.id || reply.silent || this.closing) return;
+    reply.received = true;
+    this.addSentences(reply, reply.text.push(text));
+    this.flush();
   }
 
   async sendToolResponse(call: LiveToolCall, response: Record<string, unknown>): Promise<void> {
@@ -291,41 +338,19 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     if (routedAction) {
       this.syntheticToolCalls.delete(call.id);
       if (spokenReceipt) {
-        this.schedule({
-          kind: "conversation",
-          response: {
-            conversation: "none",
-            instructions: `Say exactly this one short tool receipt and nothing else: ${JSON.stringify(spokenReceipt)}`,
-            output_modalities: ["audio"],
-            tools: [],
-            tool_choice: "none",
-            metadata: {
-              hermes_live_purpose: "tool_receipt",
-              hermes_live_exact_speech: spokenReceipt,
-            },
-          },
-        });
+        this.say(spokenReceipt);
       } else if (routedAction.taskQuestion) {
         this.referencedTaskId = selectLocalTaskForQuestion(routedAction.taskQuestion, response);
-        this.schedule({
-          kind: "conversation",
-          response: buildLocalTaskQuestionResponse(routedAction.taskQuestion, response),
-        });
+        this.say(answerLocalTaskQuestion(routedAction.taskQuestion, response));
       } else if (routedAction.taskControl?.type === "stop") {
         this.referencedTaskId = undefined;
         const stoppable = selectLocalStoppableTasks(response, routedAction.taskControl.selection === "current" ? "current" : "latest");
         if (response.ok !== true || response.truncated === true) {
-          this.schedule({
-            kind: "conversation",
-            response: buildLocalExactSpeechResponse("I couldn't read a complete task inbox. Open the task inbox to choose the exact task."),
-          });
+          this.say("I couldn't read a complete task inbox. Open the task inbox to choose the exact task.");
         } else if (stoppable.length === 0) {
-          this.schedule({
-            kind: "conversation",
-            response: buildLocalExactSpeechResponse(routedAction.taskControl.selection === "current"
-              ? "There isn't a running background task to stop. Open the task inbox to choose queued work."
-              : "There isn't an active background task to stop."),
-          });
+          this.say(routedAction.taskControl.selection === "current"
+            ? "There isn't a running background task to stop. Open the task inbox to choose queued work."
+            : "There isn't an active background task to stop.");
         } else if (routedAction.taskControl.selection === "matching") {
           const match = matchLocalStoppableTask(response, routedAction.taskControl.query);
           if (match.status === "matched") {
@@ -335,22 +360,12 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
               args: { task_id: match.taskId },
             });
           } else {
-            this.schedule({
-              kind: "conversation",
-              response: buildLocalExactSpeechResponse(
-                match.status === "ambiguous"
-                  ? `I found ${match.count} matching active tasks. Open the task inbox or say stop the latest task.`
-                  : "I couldn't match that to an active task. Open the task inbox or say stop the latest task.",
-              ),
-            });
+            this.say(match.status === "ambiguous"
+              ? `I found ${match.count} matching active tasks. Open the task inbox or say stop the latest task.`
+              : "I couldn't match that to an active task. Open the task inbox or say stop the latest task.");
           }
         } else if (routedAction.taskControl.selection !== "latest" && stoppable.length > 1) {
-          this.schedule({
-            kind: "conversation",
-            response: buildLocalExactSpeechResponse(
-              `You have ${stoppable.length} active tasks. Say which one you want me to stop.`,
-            ),
-          });
+          this.say(`You have ${stoppable.length} active tasks. Say which one you want me to stop.`);
         } else {
           this.referencedTaskId = stoppable[0];
           this.emitSyntheticToolCall({
@@ -361,12 +376,7 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
       } else if (routedAction.taskControl?.type === "follow_up") {
         const parentTaskId = selectLocalFinishedTask(response);
         if (!parentTaskId) {
-          this.schedule({
-            kind: "conversation",
-            response: buildLocalExactSpeechResponse(
-              "I couldn't find a finished background task to follow up.",
-            ),
-          });
+          this.say("I couldn't find a finished background task to follow up.");
         } else {
           const followUp: LocalRoutedAction = {
             name: "follow_up_background_task",
@@ -375,44 +385,26 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
           if (this.canRouteAction(followUp)) {
             this.emitSyntheticToolCall(followUp);
           } else {
-            this.schedule({
-              kind: "conversation",
-              response: buildLocalExactSpeechResponse(
-                "This Hermes version can't start task follow-ups.",
-              ),
-            });
+            this.say("This Hermes version can't start task follow-ups.");
           }
         }
       } else if (routedAction.name === "continue_hermes_conversation") {
-        this.schedule({
-          kind: "conversation",
-          response: buildLocalConversationResponse(response),
-        });
+        this.finishReply(call.id, response);
       } else {
-        this.fail(new Error(`Managed local action ${routedAction.name} returned no spoken response.`));
+        this.say(typeof response.error === "string" && response.error
+          ? speakable(response.error)
+          : "That didn't work. Open the task inbox to see what happened.");
       }
       return;
     }
+    const { conversation: _conversation, ...exactReceipt } = buildLocalExactSpeechResponse(spokenReceipt ?? "");
     this.schedule({
       kind: "conversation",
       input: {
         type: "conversation.item.create",
         item: { type: "function_call_output", call_id: call.id, output: JSON.stringify(response) },
       },
-      ...(spokenReceipt
-        ? {
-            response: {
-              instructions: `Say exactly this one short tool receipt and nothing else: ${JSON.stringify(spokenReceipt)}`,
-              output_modalities: ["audio"],
-              tools: [],
-              tool_choice: "none",
-              metadata: {
-                hermes_live_purpose: "tool_receipt",
-                hermes_live_exact_speech: spokenReceipt,
-              },
-            },
-          }
-        : {}),
+      ...(spokenReceipt ? { response: exactReceipt } : {}),
     });
   }
 
@@ -459,11 +451,14 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     if (event.type === "input_audio_buffer.speech_started") {
       this.inputSpeechActive = true;
       this.pendingCompletedVoiceTranscript = undefined;
+      if (this.responsePending || this.responseActive || this.reply?.responseId) this.speechInterrupted = true;
+      if (this.reply && (this.reply.responseId || this.reading === this.reply)) this.silenceReply();
     } else if (event.type === "input_audio_buffer.speech_stopped") {
       this.inputSpeechActive = false;
       this.implicitResponsePending = true;
       this.audioBuffered = false;
-      this.armResponseTimeout();
+      if (this.config.ownsTurnRouting) this.armTranscriptTimeout();
+      else this.armResponseTimeout();
     } else if (event.type === "response.created") {
       const responseId = localResponseId(event);
       if (!responseId) {
@@ -483,6 +478,10 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
       this.responseProducedOutput = false;
       this.clearBufferedResponseOutput();
       this.armResponseTimeout();
+      // The managed voice only speaks when asked to, so this one would talk over the user.
+      const talksOverUser = this.config.ownsTurnRouting && this.inputSpeechActive;
+      if (this.cancelWhenCreated || this.reading?.silent || talksOverUser) this.sendJson({ type: "response.cancel" });
+      this.cancelWhenCreated = false;
     }
 
     const normalized = normalizeOpenAIRealtimeEvent(event, "pcm16", {
@@ -538,6 +537,11 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
         this.dropBufferedAssistantText();
       }
       if (isUsableLocalResponseOutput(value)) this.responseProducedOutput = true;
+      if (this.reading && (value.type === "text" || (value.type === "audio" && this.reading.silent))) continue;
+      if (this.reading && value.type === "response") {
+        deliverable.push(...this.replyEvents(this.reading, value));
+        continue;
+      }
       if (isAssistantText(value)) {
         if (!this.responseProducedToolCall && !this.bufferAssistantText(value)) return;
         continue;
@@ -550,11 +554,18 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     }
     for (const value of deliverable) this.callbacks.onEvent(value);
 
+    if (this.config.ownsTurnRouting && this.implicitResponsePending && isLocalWordlessTurn(event)) {
+      this.dismissSpeech();
+      return;
+    }
     const finalVoiceTranscript = localCompletedUserTranscript(event);
     if (this.config.ownsTurnRouting && finalVoiceTranscript) {
-      if (this.implicitResponsePending) {
+      const itemId = typeof event.item_id === "string" ? event.item_id : undefined;
+      if (itemId && itemId === this.lastRoutedItemId) return;
+      this.lastRoutedItemId = itemId;
+      if (!this.inputSpeechActive) {
         if (!this.routeManagedVoiceTranscript(finalVoiceTranscript)) return;
-      } else if (this.inputSpeechActive) {
+      } else {
         // Upstream normally emits speech_stopped before the final transcript,
         // but network scheduling can reverse those two events. Retain exactly
         // one completed transcript and route it after the matching stop rather
@@ -582,36 +593,149 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
       this.responsePending = false;
       this.responseActive = false;
       this.implicitResponsePending = interruptedBySpeech;
+      this.cancelWhenCreated = false;
+      if (interruptedBySpeech) this.speechInterrupted = true;
       this.activeResponseId = undefined;
       this.activeResponseKind = undefined;
+      this.reading = undefined;
       this.responseProducedOutput = false;
       this.clearBufferedResponseOutput();
       this.clearResponseTimeout();
+      if (interruptedBySpeech && this.config.ownsTurnRouting) this.armTranscriptTimeout();
       this.flush();
     }
   }
 
+  private say(text: string): void {
+    this.schedule({ kind: "conversation", response: buildLocalExactSpeechResponse(text) });
+  }
+
   private schedule(request: LocalResponseRequest): void {
     if (this.closing) throw new Error("Local voice session is closing.");
-    if (this.busy()) {
-      if (this.queue.length >= LOCAL_MAX_QUEUED_RESPONSES) {
-        throw new Error(`Local voice response queue exceeded ${LOCAL_MAX_QUEUED_RESPONSES} requests.`);
-      }
-      this.queue.push(request);
-      return;
+    if (this.queue.length >= LOCAL_MAX_QUEUED_RESPONSES) {
+      throw new Error(`Local voice response queue exceeded ${LOCAL_MAX_QUEUED_RESPONSES} requests.`);
     }
-    this.sendRequest(request);
+    this.queue.push(request);
+    this.flush();
   }
 
   private flush(): void {
     if (this.closing || this.busy()) return;
+    const reply = this.reply;
+    if (reply?.sentences.length) {
+      reply.reading = reply.sentences.splice(0).join("\n");
+      this.sendRequest({
+        kind: "conversation",
+        response: buildLocalExactSpeechResponse(reply.reading, "conversation_answer"),
+        reply,
+      });
+      return;
+    }
+    // A notice must not cut into an answer that Hermes is still writing.
+    if (reply?.responseId) return;
     const request = this.queue.shift();
     if (request) this.sendRequest(request);
+  }
+
+  private addSentences(reply: SpokenReply, sentences: string[]): void {
+    for (const sentence of sentences) {
+      if (reply.acceptedChars > LOCAL_MAX_SPOKEN_ANSWER_CHARS) return;
+      const first = reply.acceptedChars === 0;
+      reply.acceptedChars += sentence.length;
+      const fits = first || reply.acceptedChars <= LOCAL_MAX_SPOKEN_ANSWER_CHARS;
+      reply.sentences.push(fits ? sentence : localRestIsInChat(sentence));
+    }
+  }
+
+  private finishReply(callId: string, response: Record<string, unknown>): void {
+    const reply = this.reply;
+    if (!reply || reply.callId !== callId) return;
+    reply.finished = true;
+    if (reply.silent) {
+      if (this.reading !== reply) this.reply = undefined;
+      return;
+    }
+    if (response.ok === true) {
+      if (!reply.received && typeof response.message === "string") {
+        this.rememberAnswer(callId, response.message);
+        this.addSentences(reply, reply.text.push(response.message));
+      }
+      this.addSentences(reply, reply.text.end());
+      if (reply.acceptedChars === 0) reply.sentences.push("Hermes answered in the chat.");
+    } else {
+      reply.sentences.push("Hermes couldn't finish that answer.");
+    }
+    if (reply.sentences.length === 0 && this.reading !== reply) {
+      this.reply = undefined;
+      if (reply.responseId) {
+        this.callbacks.onEvent({
+          type: "response",
+          status: "completed",
+          responseId: reply.responseId,
+          scope: "conversation",
+        });
+      }
+    }
+    this.flush();
+  }
+
+  /** Stops reading the answer aloud. Hermes still finishes it and keeps it in the chat. */
+  private silenceReply(): void {
+    const reply = this.reply;
+    if (!reply) return;
+    reply.silent = true;
+    reply.sentences.length = 0;
+    if (this.reading === reply) return;
+    if (reply.finished) this.reply = undefined;
+    if (!reply.responseId) return;
+    const { responseId } = reply;
+    reply.responseId = undefined;
+    this.callbacks.onEvent({ type: "response", status: "cancelled", responseId, scope: "conversation" });
+  }
+
+  /** Drops the answer, and tells Hermes to stop writing it. */
+  private abandonReply(): void {
+    const reply = this.reply;
+    if (!reply) return;
+    this.silenceReply();
+    if (this.reading === reply && this.responseActive) this.sendJson({ type: "response.cancel" });
+    this.reply = undefined;
+    if (reply.finished) return;
+    this.syntheticToolCalls.delete(reply.callId);
+    this.callbacks.onEvent({ type: "tool_call_cancelled", callIds: [reply.callId] });
+  }
+
+  /** Clients see one response for a whole answer, however many the voice needs to read it. */
+  private replyEvents(
+    reply: SpokenReply,
+    event: Extract<LiveModelEvent, { type: "response" }>,
+  ): LiveModelEvent[] {
+    if (event.status === "started") {
+      const text = reply.reading.replaceAll("\n", " ");
+      const first = reply.responseId === undefined;
+      reply.responseId ??= event.responseId;
+      return [
+        ...(first ? [event] : []),
+        ...(reply.silent ? [] : [{ type: "text" as const, speaker: "assistant" as const, text: first ? text : ` ${text}` }]),
+      ];
+    }
+    const current = reply === this.reply;
+    if (event.status === "completed" && current && !reply.silent) {
+      if (!reply.finished || reply.sentences.length > 0) return [];
+    } else {
+      reply.silent = true;
+      reply.sentences.length = 0;
+    }
+    if (current && reply.finished) this.reply = undefined;
+    const { responseId } = reply;
+    reply.responseId = undefined;
+    return [{ ...event, ...(responseId ? { responseId } : {}) }];
   }
 
   private sendRequest(request: LocalResponseRequest): void {
     if (request.input) this.sendJson(request.input);
     this.responsePending = true;
+    this.reading = request.reply;
     this.pendingResponseKind = request.kind ?? "conversation";
     this.responseProducedOutput = false;
     this.clearBufferedResponseOutput();
@@ -623,6 +747,7 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
       });
     } catch (error) {
       this.responsePending = false;
+      this.reading = undefined;
       this.pendingResponseKind = undefined;
       this.clearResponseTimeout();
       throw error;
@@ -654,9 +779,12 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
 
   private reset(): void {
     this.clearResponseTimeout();
+    this.clearTranscriptTimeout();
     this.responsePending = false;
     this.responseActive = false;
     this.implicitResponsePending = false;
+    this.cancelWhenCreated = false;
+    this.speechInterrupted = false;
     this.inputSpeechActive = false;
     this.pendingCompletedVoiceTranscript = undefined;
     this.referencedTaskId = undefined;
@@ -667,6 +795,9 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     this.responseProducedOutput = false;
     this.clearBufferedResponseOutput();
     this.queue.length = 0;
+    this.reply = undefined;
+    this.lastExchange = undefined;
+    this.reading = undefined;
     this.handledToolCalls.clear();
     this.syntheticToolCalls.clear();
   }
@@ -687,19 +818,39 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     this.responseTimeout = undefined;
   }
 
+  /** Speech that never gets a transcript must not hold back everything that waits to be said. */
+  private armTranscriptTimeout(): void {
+    this.clearTranscriptTimeout();
+    this.transcriptTimeout = setTimeout(() => {
+      this.transcriptTimeout = undefined;
+      if (!this.closing && this.implicitResponsePending && !this.inputSpeechActive) this.dismissSpeech();
+    }, LOCAL_TRANSCRIPT_TIMEOUT_MS);
+    this.transcriptTimeout.unref?.();
+  }
+
+  private clearTranscriptTimeout(): void {
+    clearTimeout(this.transcriptTimeout);
+    this.transcriptTimeout = undefined;
+  }
+
   private canRouteAction(action: LocalRoutedAction): boolean {
     return this.availableTools === undefined || this.availableTools.has(action.name);
   }
 
   private routedAction(text: string): LocalRoutedAction | undefined {
     const explicit = localRoutedAction(text);
-    if (explicit) return this.canRouteAction(explicit) ? explicit : undefined;
-    const referencedStop: LocalRoutedAction | undefined = this.referencedTaskId
-      && /^(?:please\s+)?(?:stop|cancel)\s+(?:it|that|that\s+one|that\s+task)\b/iu.test(text.trim())
-      ? { name: "stop_background_task", args: { task_id: this.referencedTaskId } }
-      : undefined;
-    if (referencedStop && this.canRouteAction(referencedStop)) return referencedStop;
-    if (this.availableTools?.has("start_background_task") && isClearLocalWorkRequest(text)) {
+    // A task runs in a Hermes session of its own and can't know what "it" is. The chat does.
+    const refersBack = refersToEarlierTurn(text);
+    if (explicit?.name === "start_background_task" && refersBack) {
+      if (this.lastExchange && this.canRouteAction(explicit)) {
+        return { ...explicit, args: { ...explicit.args, recent_voice_context: this.recentVoiceContext(this.lastExchange) } };
+      }
+    } else if (explicit) {
+      return this.canRouteAction(explicit) ? explicit : undefined;
+    }
+    const referencedStop = this.referencedStop(text);
+    if (referencedStop) return referencedStop;
+    if (this.availableTools?.has("start_background_task") && !refersBack && isClearLocalWorkRequest(text)) {
       return { name: "start_background_task", args: { message: text } };
     }
     if (this.availableTools?.has("continue_hermes_conversation")) {
@@ -708,22 +859,59 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     return undefined;
   }
 
+  /** Keeps the end of a long answer, which is where Hermes offers what to do next. */
+  private rememberAnswer(callId: string | undefined, text: string): void {
+    if (this.lastExchange?.callId !== callId || !this.lastExchange) return;
+    this.lastExchange.hermes = (this.lastExchange.hermes + text).slice(-LOCAL_MAX_EXCHANGE_CHARS);
+  }
+
+  private recentVoiceContext(exchange: { user: string; hermes: string }): string {
+    const hermes = exchange.hermes.trim();
+    return [`User: ${exchange.user}`, ...(hermes ? [`Hermes: ${hermes}`] : [])].join("\n");
+  }
+
+  /** "Stop it", about the task that was mentioned last. */
+  private referencedStop(text: string): LocalRoutedAction | undefined {
+    if (
+      !this.referencedTaskId
+      || !/^(?:please\s+)?(?:stop|cancel)\s+(?:it|that|that\s+one|that\s+task)\b/iu.test(text.trim())
+    ) return undefined;
+    const action: LocalRoutedAction = { name: "stop_background_task", args: { task_id: this.referencedTaskId } };
+    return this.canRouteAction(action) ? action : undefined;
+  }
+
   private routeManagedVoiceTranscript(transcript: string): boolean {
     this.pendingCompletedVoiceTranscript = undefined;
-    this.implicitResponsePending = false;
-    this.clearResponseTimeout();
-    const action = this.routedAction(transcript);
-    if (action) {
-      this.emitSyntheticToolCall(action);
+    const interrupted = this.speechInterrupted;
+    this.speechInterrupted = false;
+    if (isLocalHushRequest(transcript) && (interrupted || !this.referencedStop(transcript))) {
+      this.abandonReply();
+      this.dismissSpeech();
       return !this.closing;
     }
+    this.implicitResponsePending = false;
+    this.clearTranscriptTimeout();
     try {
-      this.sendRequest({});
-      return true;
+      this.routeManagedTurn(transcript);
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(errorToMessage(error)));
-      return false;
     }
+    return !this.closing;
+  }
+
+  private routeManagedTurn(text: string): void {
+    const action = this.routedAction(text);
+    if (action) this.emitSyntheticToolCall(action);
+    else this.say("Open a Hermes chat to talk. Without one, I can only start and check tasks.");
+  }
+
+  /** What the user said needs no answer. Everything that waited can go on. */
+  private dismissSpeech(): void {
+    this.implicitResponsePending = false;
+    this.speechInterrupted = false;
+    this.clearTranscriptTimeout();
+    this.callbacks.onEvent({ type: "input_speech_dismissed", provider: "local" });
+    this.flush();
   }
 
   private emitSyntheticToolCall(action: LocalRoutedAction): void {
@@ -732,6 +920,26 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
       return;
     }
     const id = `call_local_${randomUUID().replaceAll("-", "")}`;
+    if (action.name === "continue_hermes_conversation") {
+      this.abandonReply();
+      this.reply = {
+        callId: id,
+        text: new SpokenText(),
+        received: false,
+        finished: false,
+        silent: false,
+        sentences: [],
+        acceptedChars: 0,
+        reading: "",
+      };
+    }
+    if (
+      typeof action.args.message === "string"
+      && (action.name === "continue_hermes_conversation"
+        || (action.name === "start_background_task" && action.args.recent_voice_context === undefined))
+    ) {
+      this.lastExchange = { callId: id, user: action.args.message.slice(0, LOCAL_MAX_EXCHANGE_CHARS), hermes: "" };
+    }
     this.syntheticToolCalls.set(id, action);
     this.callbacks.onEvent({
       type: "tool_call",
@@ -814,7 +1022,7 @@ export function buildHuggingFaceSessionUpdate(
         },
         output: {
           format: { type: "audio/pcm", rate: LOCAL_REALTIME_PCM_SAMPLE_RATE },
-          voice: config.voice,
+          ...(config.voice ? { voice: config.voice } : {}),
         },
       },
       tools,
@@ -906,6 +1114,12 @@ function localCompletedUserTranscript(event: any): string | undefined {
     ? event.transcript
     : undefined;
   return typeof transcript === "string" && transcript.trim() ? transcript.trim() : undefined;
+}
+
+function isLocalWordlessTurn(event: any): boolean {
+  return event?.type === "conversation.item.input_audio_transcription.failed"
+    || (event?.type === "conversation.item.input_audio_transcription.completed"
+      && localCompletedUserTranscript(event) === undefined);
 }
 
 function closeLocalSocket(ws: WebSocket, timeoutMs: number, releaseGraceMs: number): Promise<void> {

@@ -1,9 +1,9 @@
 (function () {
   "use strict";
 
-  const PLUGIN_NAME = "hermes-live";
-  const STATUS_ENDPOINT = "/api/plugins/hermes-live/status";
-  const LIVE_ENDPOINT = "/api/plugins/hermes-live/live";
+  const PLUGIN_NAME = "live-voice";
+  const STATUS_ENDPOINT = "/api/plugins/live-voice/status";
+  const LIVE_ENDPOINT = "/api/plugins/live-voice/live";
   const MAX_VISIBLE_RECENT_TASKS = 16;
   const MAX_VISIBLE_UNREAD_TASKS = 2_048;
   const ACTIVE_TASK_STATES = new Set([
@@ -16,11 +16,11 @@
   // Capture this while the IIFE is executing: document.currentScript is no
   // longer reliable after React mounts the page or an async import resolves.
   const ownScript = document.currentScript ||
-    document.querySelector('script[data-hermes-plugin="hermes-live"]');
+    document.querySelector('script[data-hermes-plugin="live-voice"]');
   const fallbackBase = new URL("./", document.baseURI || window.location.href);
   const assetBase = ownScript && ownScript.src
     ? new URL("./", ownScript.src)
-    : new URL("dashboard-plugins/hermes-live/dist/", fallbackBase);
+    : new URL("dashboard-plugins/live-voice/dist/", fallbackBase);
   let browserClientModule;
 
   function loadBrowserClient() {
@@ -263,13 +263,13 @@
       tone: "warning",
       detail: status.provider === "local"
         ? "Local voice is not ready. Run hermes-live local restart, then hermes-live doctor."
-        : (status.error || "The provider or Hermes bridge is not ready.") + " Run hermes-live doctor for the exact fix.",
+        : (status.error || "The provider or Hermes bridge is not ready.") + " Run hermes-live doctor to see how to fix it.",
     };
     if (status.ready === true) return { label: "Ready", tone: "success", detail: "Gateway and Hermes bridge are ready." };
     if (status.error) return {
       label: "Unavailable",
       tone: "danger",
-      detail: status.error + " Run hermes-live doctor for the exact fix.",
+      detail: status.error + " Run hermes-live doctor to see how to fix it.",
     };
     return { label: "Unknown", tone: "neutral", detail: "Gateway readiness has not been reported." };
   }

@@ -100,7 +100,7 @@ const EnvSchema = z.object({
 
   HERMES_LIVE_PROVIDER: z.enum(["local", "gemini", "openai", "mock"]).default("openai"),
   HERMES_LIVE_LOCAL_URL: LocalRealtimeUrlSchema.default("ws://127.0.0.1:8765/v1/realtime"),
-  HERMES_LIVE_LOCAL_VOICE: z.string().trim().min(1).max(128).default("Aiden"),
+  HERMES_LIVE_LOCAL_VOICE: z.string().trim().min(1).max(128).optional(),
   HERMES_LIVE_LOCAL_ALLOW_REMOTE: z.string().optional(),
   HERMES_LIVE_LOCAL_OWNS_TURN_ROUTING: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
@@ -165,7 +165,8 @@ export interface AppConfig {
   };
   local: {
     url: string;
-    voice: string;
+    /** Left out, the speech server uses its own default. */
+    voice?: string;
     allowRemote: boolean;
     /** Managed runtime compatibility mode; external upstream endpoints leave this unset. */
     ownsTurnRouting?: boolean;
@@ -240,7 +241,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     local: {
       url: parsed.HERMES_LIVE_LOCAL_URL,
-      voice: parsed.HERMES_LIVE_LOCAL_VOICE,
+      ...(parsed.HERMES_LIVE_LOCAL_VOICE ? { voice: parsed.HERMES_LIVE_LOCAL_VOICE } : {}),
       allowRemote: parseBool(parsed.HERMES_LIVE_LOCAL_ALLOW_REMOTE),
       ownsTurnRouting: parseBool(parsed.HERMES_LIVE_LOCAL_OWNS_TURN_ROUTING),
     },

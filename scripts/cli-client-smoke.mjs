@@ -231,12 +231,12 @@ try {
   });
   await runClient(port, invalidOutputPrompt, "", {
     expectFailure: true,
-    stderrIncludes: "task.completed did not match the bounded protocol-v6 schema",
+    stderrIncludes: "task.completed is not a valid protocol v6 message",
   });
   await runClient(port, "invalid ready", "", {
     path: "/invalid-ready",
     expectFailure: true,
-    stderrIncludes: "session.ready did not match the bounded protocol-v6 schema",
+    stderrIncludes: "session.ready is not a valid protocol v6 message",
   });
   await runClient(port, "wrong version", "", {
     path: "/wrong-version",

@@ -9,18 +9,21 @@ import json
 import os
 import sys
 import types
-import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN_API = ROOT / "plugins" / "hermes-live" / "dashboard" / "plugin_api.py"
+PLUGIN_API = ROOT / "plugins" / "live-voice" / "dashboard" / "plugin_api.py"
 
 
 class _Router:
     def get(self, _path: str):
+        return lambda function: function
+
+    def post(self, _path: str):
         return lambda function: function
 
     def websocket(self, _path: str):
@@ -29,6 +32,12 @@ class _Router:
 
 class _WebSocketDisconnect(Exception):
     pass
+
+
+class _JSONResponse:
+    def __init__(self, content: Any, status_code: int = 200) -> None:
+        self.body = json.dumps(content).encode()
+        self.status_code = status_code
 
 
 class _AsyncClient:
@@ -67,6 +76,11 @@ class _StreamClient:
 
 
 def _install_import_stubs() -> None:
+    # The one Hermes module the plugin imports. With one profile it reads the environment.
+    secret_scope = types.ModuleType("agent.secret_scope")
+    secret_scope.get_secret = os.environ.get
+    sys.modules["agent"] = types.ModuleType("agent")
+    sys.modules["agent.secret_scope"] = secret_scope
     try:
         __import__("fastapi")
     except ModuleNotFoundError:
@@ -75,6 +89,9 @@ def _install_import_stubs() -> None:
         fastapi.WebSocket = object
         fastapi.WebSocketDisconnect = _WebSocketDisconnect
         sys.modules["fastapi"] = fastapi
+        responses = types.ModuleType("fastapi.responses")
+        responses.JSONResponse = _JSONResponse
+        sys.modules["fastapi.responses"] = responses
 
     try:
         __import__("httpx")
@@ -224,37 +241,12 @@ def test_url_and_payload_guards(plugin: Any) -> None:
     assert plugin._normalise_gateway_url("http://[::1]:8788") == "http://[::1]:8788"
     assert plugin._gateway_websocket_url("https://voice.example") == "wss://voice.example/v1/live"
 
-    names = ("HERMES_LIVE_URL", "HERMES_LIVE_AUTH_TOKEN", "HERMES_LIVE_CONFIG_FILE", "HERMES_HOME")
-    previous = {name: os.environ.get(name) for name in names}
-    with tempfile.TemporaryDirectory(prefix="hermes-live-dashboard-config-") as directory:
-        path = Path(directory) / "config.env"
-        path.write_text(
-            'HERMES_LIVE_HOST="::"\n'
-            'HERMES_LIVE_PORT="8794"\n'
-            'HERMES_LIVE_AUTH_TOKEN="dashboard-managed-token"\n',
-            encoding="utf-8",
-        )
-        path.chmod(0o600)
-        try:
-            os.environ.pop("HERMES_LIVE_URL", None)
-            os.environ.pop("HERMES_LIVE_AUTH_TOKEN", None)
-            os.environ["HERMES_LIVE_CONFIG_FILE"] = str(path)
-            assert plugin._gateway_url() == "http://[::1]:8794"
-            assert plugin._gateway_token() == "dashboard-managed-token"
-            profile_path = Path(directory) / "profile" / "hermes-live" / "config.env"
-            profile_path.parent.mkdir(parents=True)
-            profile_path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-            profile_path.chmod(0o600)
-            os.environ.pop("HERMES_LIVE_CONFIG_FILE", None)
-            os.environ["HERMES_HOME"] = str(Path(directory) / "profile")
-            assert plugin._gateway_url() == "http://[::1]:8794"
-            assert plugin._gateway_token() == "dashboard-managed-token"
-        finally:
-            for name, value in previous.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+    with patch.dict(os.environ, {"HERMES_LIVE_URL": "http://[::1]:8794", "HERMES_LIVE_AUTH_TOKEN": "gateway-token"}):
+        assert plugin._gateway_url() == "http://[::1]:8794"
+        assert plugin._gateway_token() == "gateway-token"
+    with patch.dict(os.environ, {"HERMES_LIVE_URL": "", "HERMES_LIVE_AUTH_TOKEN": ""}):
+        assert plugin._gateway_url() == plugin.DEFAULT_GATEWAY_URL
+        assert plugin._gateway_token() is None
 
     invalid_urls = [
         "ws://voice.example",
@@ -712,6 +704,50 @@ async def test_status_fetch_requires_json_media_type(plugin: Any) -> None:
     assert non_standard == plugin._Probe(status=200, error="invalid_json")
 
 
+async def test_task_routes(plugin: Any) -> None:
+    original_fetch = plugin._fetch_json
+    task_id = "task_" + "a" * 32
+    calls: list[tuple[str, str, Any]] = []
+    answer = plugin._Probe(status=200, body={"object": "list", "tasks": []})
+
+    async def fake_fetch(_client: Any, url: str, headers: Any = None, method: str = "GET", max_bytes: int = 0) -> Any:
+        assert max_bytes == plugin.MAX_TASK_BODY_BYTES
+        calls.append((method, url, headers))
+        return answer
+
+    environment = {"HERMES_LIVE_URL": "https://voice.example:9443", "HERMES_LIVE_AUTH_TOKEN": "task-gateway-secret"}
+    plugin._fetch_json = fake_fetch
+    try:
+        with patch.dict(os.environ, environment):
+            listed = await plugin.list_tasks()
+            assert (listed.status_code, json.loads(listed.body)) == (200, {"object": "list", "tasks": []})
+            await plugin.get_task(task_id)
+            answer = plugin._Probe(status=202, body={"object": "hermes_live.task", "task": {}})
+            assert (await plugin.stop_task(task_id)).status_code == 202
+
+            bearer = {"Authorization": "Bearer task-gateway-secret"}
+            origin = "https://voice.example:9443/v1/tasks"
+            assert calls == [
+                ("GET", origin, bearer),
+                ("GET", f"{origin}/{task_id}", bearer),
+                ("POST", f"{origin}/{task_id}/stop", bearer),
+            ]
+
+            assert (await plugin.stop_task("../ready")).status_code == 404
+            assert len(calls) == 3, "an invalid task id must not reach the gateway"
+
+            for failure in (
+                plugin._Probe(status=401, body={"status": "unauthorized"}),
+                plugin._Probe(error="request_failed"),
+            ):
+                answer = failure
+                refused = await plugin.list_tasks()
+                assert refused.status_code == 502
+                assert b"unauthorized" not in refused.body
+    finally:
+        plugin._fetch_json = original_fetch
+
+
 async def test_relay_and_route(plugin: Any) -> None:
     browser = _BrowserSocket(
         [
@@ -826,9 +862,10 @@ async def main() -> None:
     await test_status(plugin)
     await test_status_suppresses_reflected_bearer_and_failed_readiness(plugin)
     await test_status_fetch_requires_json_media_type(plugin)
+    await test_task_routes(plugin)
     await test_relay_and_route(plugin)
     await test_upstream_redirect_cannot_replay_bearer(plugin)
-    print("Dashboard plugin smoke ok: config, status, auth, bearer proxy, bounds, and relay verified")
+    print("Dashboard plugin smoke ok: config, status, auth, tasks, bearer proxy, bounds, and relay verified")
 
 
 if __name__ == "__main__":

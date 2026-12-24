@@ -7,10 +7,11 @@ import { HermesLiveAudio, HermesLiveClient } from "../browser/hermes-live-client
 
 /* global MIC_WORKLET_SOURCE */
 
-export const PLUGIN_ID = "hermes-live";
+export const PLUGIN_ID = "live-voice";
 export const ACTIVE_TASK_STATES = new Set(["accepted", "queued", "running", "stopping"]);
 export const LIVE_CONNECTIONS = new Set(["connecting", "starting", "ready", "closing"]);
 const STATUS_REFRESH_MS = 15_000;
+const RUNNING_TASKS_REFRESH_MS = 3_000;
 const MAX_LISTED_TASKS = 12;
 
 export const TASK_STATE_LABELS = {
@@ -18,9 +19,9 @@ export const TASK_STATE_LABELS = {
   queued: "Queued",
   running: "Running",
   stopping: "Stopping",
-  completed: "Completed",
+  completed: "Done",
   failed: "Failed",
-  cancelled: "Cancelled",
+  cancelled: "Stopped",
   unknown: "Check status",
 };
 
@@ -50,15 +51,41 @@ export function acceptsPcm(audio) {
 
 export function gatewayProblem(status) {
   if (!status || status.loading) return "Checking the Live Voice gateway…";
-  if (status.configured === false) return "Run `hermes-live setup`, then restart Hermes.";
-  if (status.reachable === false) return "The Live Voice gateway is offline. Run `hermes-live doctor`.";
+  if (status.configured === false) return "The Live Voice address in Hermes is not valid. Run `hermes-live setup`.";
+  if (status.reachable === false) {
+    return "Live Voice needs its gateway running. To install it: `npm install -g hermes-live-voice`, then `hermes-live setup`. Already installed? Run `hermes-live doctor`.";
+  }
   if (status.error === "wrong_gateway_service") return "Another app is using the Live Voice port. Run `hermes-live setup`.";
+  if (status.error === "gateway_auth_failed") return "The gateway did not accept Hermes's token. Run `hermes-live setup`.";
   if (status.ready !== true) {
     return status.provider === "local"
-      ? "Local voice is not ready. Run `hermes-live local restart`, then `hermes-live doctor`."
-      : `${status.error || "The voice provider or Hermes bridge is not ready."} Run \`hermes-live doctor\`.`;
+      ? "Local voice is still loading or has stopped. Try again in a minute, or run `hermes-live doctor`."
+      : "The voice provider or Hermes is not ready. Run `hermes-live doctor`.";
   }
   return "";
+}
+
+/** Why voice cannot start in this chat, or an empty string when it can. */
+export function startProblem(status, sessionId) {
+  // Without a saved chat, voice makes one. Older Hermes versions can't show it.
+  const hasChat = sessionId || typeof host.openSession === "function";
+  return gatewayProblem(status) || (hasChat ? "" : "Send a message first, then start voice in this chat.");
+}
+
+/** The voice session reports its own tasks. Without one, list what the gateway last returned. */
+export function currentTasks({ snapshot, tasks }) {
+  if (snapshot.connection === "ready" || snapshot.connection === "closing") return snapshot;
+  return {
+    activeTasks: tasks.filter((task) => ACTIVE_TASK_STATES.has(task.state)),
+    recentTasks: tasks.filter((task) => !ACTIVE_TASK_STATES.has(task.state)),
+    unreadNotifications: [],
+  };
+}
+
+function finishedText(task) {
+  if (task.state === "completed") return ["success", `“${task.title}” is done.`];
+  if (task.state === "cancelled") return ["neutral", `“${task.title}” was stopped.`];
+  return ["danger", `“${task.title}”: ${task.error?.message ?? "Hermes did not finish this task."}`];
 }
 
 export function taskItems(snapshot) {
@@ -121,10 +148,14 @@ export class VoiceController {
       busy: "",
       notice: null,
       pending: [],
+      tasks: [],
       tasksOpen: false,
     });
     this.listen();
     ctx.setInterval(() => void this.refreshStatus(), STATUS_REFRESH_MS);
+    ctx.setInterval(() => {
+      if (this.state.get().tasks.some((task) => ACTIVE_TASK_STATES.has(task.state))) void this.refreshTasks();
+    }, RUNNING_TASKS_REFRESH_MS);
     ctx.onDispose(host.state.focusedStoredSessionId.listen((sessionId) => this.followChat(sessionId)));
     ctx.onDispose(() => void this.dispose());
     void this.refreshStatus();
@@ -145,6 +176,32 @@ export class VoiceController {
     } catch (error) {
       this.update({ status: { reachable: false, error: errorText(error, "Live Voice is unavailable.") } });
     }
+    if (this.state.get().status.reachable) await this.refreshTasks();
+  }
+
+  get voiceReady() {
+    return this.client.getSnapshot().connection === "ready";
+  }
+
+  // Tasks outlive the voice session, so follow them over HTTP while voice is off.
+  async refreshTasks() {
+    if (this.voiceReady) return;
+    let tasks;
+    try {
+      ({ tasks } = await this.ctx.rest("/tasks"));
+    } catch {
+      return; // refreshStatus reports an unreachable gateway.
+    }
+    if (this.voiceReady || !Array.isArray(tasks)) return;
+    const previous = new Map(this.state.get().tasks.map((task) => [task.taskId, task]));
+    const finished = tasks.find((task) => !ACTIVE_TASK_STATES.has(task.state)
+      && ACTIVE_TASK_STATES.has(previous.get(task.taskId)?.state));
+    // The list carries summaries, so keep a full result that was already opened.
+    this.update({ tasks: tasks.map((task) => {
+      const known = previous.get(task.taskId);
+      return known?.sequence === task.sequence && known.result?.output !== undefined ? known : task;
+    }) });
+    if (finished) this.notify(...finishedText(finished));
   }
 
   // A local Desktop mints a one-use grant for this plugin's socket; the Webapp
@@ -209,7 +266,7 @@ export class VoiceController {
           .catch((error) => this.notify("warning", errorText(error, "The microphone did not pause.")));
       }),
       client.on("task.notification", (message) => {
-        if (!message.notification.acknowledged) this.notify("success", clamp(message.notification.message));
+        if (!message.notification.acknowledged && !this.state.get().tasksOpen) this.notify("success", clamp(message.notification.message));
       }),
       client.on("task.failed", (message) => this.notify("danger", clamp(message.error.message))),
       client.on("task.unknown", (message) => this.notify("warning", clamp(message.error.message))),
@@ -227,8 +284,10 @@ export class VoiceController {
       client.on("close", (event) => {
         this.releaseAudio();
         this.requests.clear();
-        this.update({ microphone: false, speaking: false, busy: "", pending: [] });
-        if (event && !event.clean) this.notify("warning", "Voice disconnected. Tasks keep running; start voice again to follow them.");
+        const { activeTasks, recentTasks } = this.client.getSnapshot();
+        this.update({ microphone: false, speaking: false, busy: "", pending: [], tasks: [...activeTasks, ...recentTasks] });
+        if (event && !event.clean) this.notify("warning", "Voice disconnected. Tasks keep running.");
+        else if (this.state.get().notice?.tone === "neutral") this.notify();
         void this.refreshStatus();
       }),
     ];
@@ -245,18 +304,32 @@ export class VoiceController {
     }
   }
 
+  /** The composer button. When voice cannot start, it says why. */
+  async toggle() {
+    if (LIVE_CONNECTIONS.has(this.state.get().snapshot.connection)) return this.stop();
+    const problem = () => startProblem(this.state.get().status, host.state.focusedStoredSessionId.get());
+    if (problem()) await this.refreshStatus(); // The gateway may have started since the last check.
+    return problem() ? this.notify("neutral", problem()) : this.start();
+  }
+
   start() {
     const sessionId = host.state.focusedStoredSessionId.get();
-    if (!sessionId) return;
     this.boundSessionId = sessionId;
     // Created inside the click so the browser lets it play audio.
     const audio = this.ensureAudio();
     void audio.primePlayback().catch(() => undefined);
     return this.run("connect", async () => {
-      await this.client.connect({ conversation: { mode: "resume", sessionId } });
+      const session = await this.client.connect({
+        conversation: sessionId ? { mode: "resume", sessionId } : { mode: "new" },
+      });
       if (host.state.focusedStoredSessionId.get() !== sessionId) {
         await this.client.disconnect("chat changed while connecting");
         return;
+      }
+      if (!sessionId) {
+        this.boundSessionId = session.conversation.sessionId;
+        await host.openSession(this.boundSessionId);
+        if (!this.voiceReady) return; // The user went to another chat instead.
       }
       const input = this.client.getSnapshot().session?.realtime?.audio?.input;
       if (!acceptsPcm(input)) {
@@ -311,18 +384,45 @@ export class VoiceController {
     }
   }
 
-  stopTask(task) {
-    this.request(`stop:${task.taskId}`, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
+  /** Runs a task request over HTTP and puts the task it returns in the list. */
+  async requestOverHttp(key, path, options) {
+    if (this.requests.has(key)) return;
+    this.requests.set(key, key);
+    this.update({ pending: [...this.requests.values()] });
+    try {
+      const { task } = await this.ctx.rest(path, options);
+      this.update({ tasks: this.state.get().tasks.map((item) => (item.taskId === task.taskId ? task : item)) });
+    } catch (error) {
+      this.notify("danger", errorText(error, "The gateway did not accept that request."));
+    } finally {
+      this.requests.delete(key);
+      this.update({ pending: [...this.requests.values()] });
+    }
   }
 
-  markRead(notification) {
-    this.request(`ack:${notification.taskId}`, () =>
-      this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+  stopTask(task) {
+    const key = `stop:${task.taskId}`;
+    if (!this.voiceReady) return this.requestOverHttp(key, `/tasks/${task.taskId}/stop`, { method: "POST" });
+    this.request(key, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
+  }
+
+  /** Closing the list marks what it showed as read. */
+  toggleTasks() {
+    const open = !this.state.get().tasksOpen;
+    this.update({ tasksOpen: open, ...(open ? { notice: null } : {}) });
+    if (open || !this.voiceReady) return;
+    for (const { notification } of taskItems(this.state.get().snapshot)) {
+      if (!notification) continue;
+      this.request(`ack:${notification.taskId}`, () =>
+        this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+    }
   }
 
   loadResult(task) {
     if (!task.result?.truncated || task.result.output !== undefined) return;
-    this.request(`get:${task.taskId}`, () => this.client.getTask(task.taskId));
+    const key = `get:${task.taskId}`;
+    if (!this.voiceReady) return this.requestOverHttp(key, `/tasks/${task.taskId}`);
+    this.request(key, () => this.client.getTask(task.taskId));
   }
 
   async dispose() {

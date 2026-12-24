@@ -1,5 +1,5 @@
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, open, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { managedConfigPath } from "./managed-config.js";
@@ -160,6 +160,8 @@ ${argumentsXml}
   </dict>
   <key>WorkingDirectory</key>
   <string>${xmlEscape(resolved.home)}</string>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -196,7 +198,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=${[resolved.program.command, ...resolved.program.args].map(systemdEscape).join(" ")}
 ${environment}
-WorkingDirectory=${systemdEscape(resolved.home)}
+WorkingDirectory=${systemdPath(resolved.home)}
 Restart=on-failure
 RestartSec=${resolved.restartDelaySeconds}
 
@@ -258,6 +260,7 @@ async function installService(options: ResolvedServiceOptions): Promise<void> {
   const definition = options.platform === "launchd"
     ? renderLaunchdServiceDefinition(options)
     : renderSystemdServiceDefinition(options);
+  const previous = await readFile(definitionPath, "utf8").catch(() => undefined);
   await writeFile(definitionPath, definition, { encoding: "utf8", mode: 0o600 });
   await chmod(definitionPath, 0o600);
 
@@ -266,7 +269,15 @@ async function installService(options: ResolvedServiceOptions): Promise<void> {
     await prepareLaunchdLogs(options);
     await expectSuccess(await options.runner("launchctl", ["bootstrap", launchdUserDomain(options), definitionPath]));
   } else {
-    await expectSuccess(await options.runner("systemctl", ["--user", "daemon-reload"]));
+    const reload = await options.runner("systemctl", ["--user", "daemon-reload"]);
+    if (reload.code !== 0) {
+      if (previous === undefined) await rm(definitionPath, { force: true });
+      else await writeFile(definitionPath, previous, { encoding: "utf8", mode: 0o600 });
+      throw new Error(
+        `systemd can't run a background service for this user (${reload.stderr.trim() || `exit code ${reload.code}`}). `
+        + "Run `hermes-live setup --no-service`, then start the gateway with `hermes-live serve`.",
+      );
+    }
     await expectSuccess(await options.runner("systemctl", ["--user", "enable", options.label]));
   }
 }
@@ -418,6 +429,12 @@ function stoppedServiceDetail(options: ResolvedServiceOptions, result: CommandRe
 
 function systemdEscape(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
+}
+
+// systemd reads WorkingDirectory= as a bare path: quotes become part of it and
+// the unit is refused. Spaces are fine; only `%` needs escaping.
+function systemdPath(value: string): string {
+  return value.replaceAll("%", "%%");
 }
 
 function xmlEscape(value: string): string {

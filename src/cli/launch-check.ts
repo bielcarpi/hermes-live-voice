@@ -10,6 +10,7 @@ import { errorToMessage } from "../domain/error-message.js";
 import { gatewayOrigin, probeGatewayReadiness } from "./gateway-probe.js";
 import {
   foreignPluginMessage,
+  PLUGIN_ID,
   pluginInstallStatus,
   type PluginInstallStatus,
 } from "./plugin-installer.js";
@@ -97,7 +98,7 @@ export async function runLaunchCheck(
   const timeoutMs = options.timeoutMs ?? DEFAULT_LAUNCH_CHECK_TIMEOUT_MS;
   const readiness = await (dependencies.readinessCheck ?? buildReadinessReport)(config);
   if (!readiness.ok) {
-    throw new Error("Runtime readiness failed. Run `hermes-live doctor` for the exact fix.");
+    throw new Error("Runtime readiness failed. Run `hermes-live doctor` to see how to fix it.");
   }
 
   const plugin = await checkedPlugin(dependencies);
@@ -166,10 +167,9 @@ export async function runLaunchCheckCommand(args: readonly string[]): Promise<vo
 export function launchCheckHelp(): string {
   return `hermes-live launch-check [--json] [--timeout-ms <ms>]
 
-Check the installed plugin, gateway, voice-provider connection, and one bounded
-Hermes worker. These checks run separately; they do not test browser audio.
-
-Mock mode is rejected. Test Live Voice in a Hermes chat after this passes.`;
+Try the plugin, the gateway, the voice provider, and one small Hermes task.
+It can't test your microphone or speakers, so talk to it in a Hermes chat next.
+It doesn't work with the mock voice.`;
 }
 
 async function checkedPlugin(
@@ -183,7 +183,8 @@ async function checkedPlugin(
   const version = await (dependencies.pluginVersion ?? readInstalledPluginVersion)(status.target);
   if (version !== PACKAGE_VERSION) {
     throw new Error(
-      `The installed Hermes plugin is ${version ? `v${version}` : "missing a version"}; package is v${PACKAGE_VERSION}. Run \`hermes-live upgrade\`.`,
+      `The installed Hermes plugin is ${version ? `v${version}` : "missing a version"}; package is v${PACKAGE_VERSION}. `
+        + `Run \`${status.managedByHermes ? `hermes plugins update ${PLUGIN_ID}` : "hermes-live upgrade"}\`.`,
     );
   }
   return { installed: true, version, path: status.target };
@@ -220,7 +221,7 @@ async function checkHermesWorker(
       signal: controller.signal,
       sessionKey,
     })) {
-      if (["run.completed", "run.failed", "run.cancelled"].includes(event.event ?? "")) break;
+      if (["run.completed", "run.failed", "run.cancelled", "run.interrupted"].includes(event.event ?? "")) break;
     }
 
     const snapshot = await hermes.getRun(started.runId, {

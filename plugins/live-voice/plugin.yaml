@@ -1,0 +1,27 @@
+name: live-voice
+version: 2.0.0
+manifest_version: 2
+api_version: 1
+label: Live Voice
+description: "Talk to Hermes while it works, with voice on your own hardware or with OpenAI or Gemini."
+author: Biel Carpi and Hermes Live contributors
+license: MIT
+homepage: https://github.com/bielcarpi/hermes-live-voice
+kind: standalone
+requires_hermes: ">=1.1.0"
+tags:
+  - voice
+  - local-voice
+  - background-tasks
+  - self-hosted
+python_dependencies:
+  - "fastapi>=0.100,<1"
+  - "httpx>=0.27,<1"
+  - "websockets>=15,<16"
+optional_env:
+  - name: HERMES_LIVE_URL
+    description: "Address of the Live Voice gateway, when it is not http://127.0.0.1:8788. Written by hermes-live setup."
+    secret: false
+  - name: HERMES_LIVE_AUTH_TOKEN
+    description: "Token of a gateway that asks for one. Written by hermes-live setup."
+    secret: true

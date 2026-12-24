@@ -15,7 +15,7 @@ services:
       HERMES_LIVE_PROVIDER: ${HERMES_LIVE_PROVIDER:-openai}
       HERMES_LIVE_LOCAL_URL: ${HERMES_LIVE_LOCAL_URL:-ws://host.docker.internal:8765/v1/realtime}
       HERMES_LIVE_LOCAL_ALLOW_REMOTE: ${HERMES_LIVE_LOCAL_ALLOW_REMOTE:-true}
-      HERMES_LIVE_AUTH_TOKEN: ${HERMES_LIVE_AUTH_TOKEN:?set HERMES_LIVE_AUTH_TOKEN to a high-entropy gateway token}
+      HERMES_LIVE_AUTH_TOKEN: ${HERMES_LIVE_AUTH_TOKEN:?set HERMES_LIVE_AUTH_TOKEN to a long random value}
       HERMES_LIVE_ALLOW_UNAUTHENTICATED: ${HERMES_LIVE_ALLOW_UNAUTHENTICATED:-false}
       HERMES_LIVE_ALLOW_ORIGIN: ${HERMES_LIVE_ALLOW_ORIGIN:-}
       HERMES_LIVE_MAX_AUDIO_BYTES: ${HERMES_LIVE_MAX_AUDIO_BYTES:-2000000}
@@ -47,8 +47,8 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
-    # Covers bounded provider, WebSocket, HTTP, and task-store shutdown before
-    # Docker escalates to SIGKILL and leaves the intentional single-writer lock.
+    # Time to close voice sessions and save the tasks. If Docker kills the
+    # gateway first, its lock on the task file stays behind.
     stop_grace_period: 20s
 
 volumes:

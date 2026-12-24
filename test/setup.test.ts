@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { chmod, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp } from "node:fs/promises";
@@ -96,7 +96,7 @@ describe("setup", () => {
       expect(report.readiness.ok).toBe(true);
       expect(report.providerSession).toEqual({ checked: false, ok: true });
       expect(report.nextSteps).toContain("Start the gateway with `hermes-live serve`.");
-      expect(calls).toContainEqual([hermesCommand, ["plugins", "enable", "hermes-live"]]);
+      expect(calls).toContainEqual([hermesCommand, ["plugins", "enable", "live-voice"]]);
       const managed = await readManagedConfig({ home });
       expect(managed.values).toMatchObject({
         HERMES_AGENT_API_SERVER_KEY: "hermes-private",
@@ -146,6 +146,57 @@ describe("setup", () => {
       HERMES_LIVE_PROVIDER: "mock",
       HERMES_BASE_URL: "http://127.0.0.1:9999",
     });
+  });
+
+  it("asks which voice to use when nothing is configured", async () => {
+    const answers = async (answer: string, machine: { platform: NodeJS.Platform; arch: string; totalMemoryBytes: number }) => {
+      const questions: string[] = [];
+      const secrets: string[] = [];
+      await expect(runSetup({
+        enablePlugin: false,
+        service: false,
+        nonInteractive: false,
+        json: false,
+      }, {
+        home: await temporaryHome(),
+        env: {},
+        ...machine,
+        gatewayEndpointProbe: async () => "available",
+        prompt: async (question) => { questions.push(question); return questions.length === 1 ? "9" : answer; },
+        promptSecret: async (question) => {
+          secrets.push(question);
+          if (secrets.length > 1) throw new Error("stop here");
+          return "hermes-api-key-for-this-test";
+        },
+      })).rejects.toThrow();
+      return { question: questions.at(-1), asked: questions.length, provider: secrets[1] };
+    };
+
+    const mac = { platform: "darwin" as const, arch: "arm64", totalMemoryBytes: 16 * 1024 ** 3 };
+    const onMac = await answers("3", mac);
+    expect(onMac.question).toMatch(/1\. This Mac.*\n.*2\. OpenAI.*\n.*3\. Gemini.*\nType a number \[1\]/u);
+    expect(onMac).toMatchObject({ asked: 2, provider: "Gemini API key: " });
+
+    const onLinux = await answers("", { ...mac, platform: "linux" });
+    expect(onLinux.question).not.toContain("This Mac");
+    expect(onLinux.provider).toBe("OpenAI API key: ");
+    expect((await answers("", { ...mac, totalMemoryBytes: 8 * 1024 ** 3 })).question).not.toContain("This Mac");
+  });
+
+  it("stops on an older Hermes before it changes anything", async () => {
+    const home = await temporaryHome();
+    const calls: string[][] = [];
+    await expect(runSetup(parseSetupOptions(["--provider", "mock"]), {
+      home,
+      env: {},
+      findCommand: async () => "/bin/hermes",
+      runner: async (command, args) => {
+        calls.push([...args]);
+        return { ...commandResult(command, args), stdout: "Hermes Agent v1.0.8 (2026.12.20)\n" };
+      },
+    })).rejects.toThrow(/needs Hermes Agent 1\.1\.0 or newer, and you have 1\.0\.8.*hermes update/u);
+    expect(calls).toEqual([["--version"]]);
+    await expect(readdir(home)).resolves.toEqual([]);
   });
 
   it("fails non-interactively before writing when required secrets are absent", async () => {
@@ -260,7 +311,7 @@ describe("setup", () => {
     });
 
     expect(report.ok).toBe(true);
-    expect(report.plugin.target).toBe(join(home, ".hermes", "plugins", "hermes-live"));
+    expect(report.plugin.target).toBe(join(home, ".hermes", "plugins", "live-voice"));
     expect(report.hermesGateway).toMatchObject({ managed: true, configured: true, ready: true, action: "installed" });
     expect(calls).toContainEqual([hermesCommand, ["gateway", "install", "--force"]]);
     const hermesEnvironment = await readFile(join(home, ".hermes", ".env"), "utf8");
