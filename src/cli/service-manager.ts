@@ -196,7 +196,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=${[resolved.program.command, ...resolved.program.args].map(systemdEscape).join(" ")}
 ${environment}
-WorkingDirectory=${systemdEscape(resolved.home)}
+WorkingDirectory=${systemdPath(resolved.home)}
 Restart=on-failure
 RestartSec=${resolved.restartDelaySeconds}
 
@@ -418,6 +418,12 @@ function stoppedServiceDetail(options: ResolvedServiceOptions, result: CommandRe
 
 function systemdEscape(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
+}
+
+// systemd reads WorkingDirectory= as a bare path: quotes become part of it and
+// the unit is refused. Spaces are fine; only `%` needs escaping.
+function systemdPath(value: string): string {
+  return value.replaceAll("%", "%%");
 }
 
 function xmlEscape(value: string): string {

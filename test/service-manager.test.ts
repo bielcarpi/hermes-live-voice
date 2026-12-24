@@ -51,6 +51,15 @@ describe("service manager", () => {
     expect(definition).not.toContain("API_KEY=");
   });
 
+  it("writes the systemd working directory without quotes, which systemd would refuse", () => {
+    const workingDirectory = (home: string) => systemdServiceDefinition({ home })
+      .split("\n")
+      .find((line) => line.startsWith("WorkingDirectory="));
+
+    expect(workingDirectory("/home/alice")).toBe("WorkingDirectory=/home/alice");
+    expect(workingDirectory("/home/a user/100%")).toBe("WorkingDirectory=/home/a user/100%%");
+  });
+
   it("generates an isolated local voice service without gateway secrets", () => {
     const definition = launchdServiceDefinition({
       kind: "local-voice",
