@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from plugin_tools_smoke import stand_in_for_hermes
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_API = ROOT / "plugins" / "live-voice" / "dashboard" / "plugin_api.py"
@@ -78,7 +76,11 @@ class _StreamClient:
 
 
 def _install_import_stubs() -> None:
-    stand_in_for_hermes()
+    # The one Hermes module the plugin imports. With one profile it reads the environment.
+    secret_scope = types.ModuleType("agent.secret_scope")
+    secret_scope.get_secret = os.environ.get
+    sys.modules["agent"] = types.ModuleType("agent")
+    sys.modules["agent.secret_scope"] = secret_scope
     try:
         __import__("fastapi")
     except ModuleNotFoundError:

@@ -17,8 +17,8 @@ Setup asks which voice to use, checks that everything works, and starts the gate
 
 ```sh
 hermes-live setup --provider local    # speech on your Mac: Apple Silicon, 12 GB of memory
-hermes-live setup --provider gemini   # GEMINI_API_KEY
-hermes-live setup                     # OPENAI_API_KEY
+hermes-live setup --provider openai   # needs an OpenAI API key
+hermes-live setup --provider gemini   # needs a Gemini API key
 ```
 
 Then turn on **Live Voice** under **Hermes Market → Plugins**, open a chat, and press ⚡.
@@ -33,7 +33,5 @@ If the button says something is missing, press it to see what, or run `hermes-li
 - **Settings.** Setup turns on Hermes's local API server in `~/.hermes/.env` and keeps your voice provider's key in `~/.hermes/hermes-live/config.env`, readable only by you.
 - **Downloads.** Local voice downloads about 3 GB of models from Hugging Face the first time.
 - **Network.** The gateway listens on localhost. The plugin talks only to the gateway, through Hermes. There is no telemetry.
-
-The plugin also adds a `hermes_live_status` tool and a `/live-voice` command that tell you whether the gateway is running.
 
 Documentation, source, and issues: [github.com/bielcarpi/hermes-live-voice](https://github.com/bielcarpi/hermes-live-voice)

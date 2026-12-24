@@ -15,7 +15,7 @@ The gateway also accepts the terminal client and any app built with the [browser
 
 ## The plugin
 
-`plugins/live-voice` adds the ⚡ button and the task list to Hermes Desktop and the Webapp, and the same controls to the older Dashboard. Its backend passes the browser's WebSocket on to the gateway and adds the gateway's token on the server, so the browser never sees it. It also adds a `hermes_live_status` tool and a `/live-voice` command.
+`plugins/live-voice` adds the ⚡ button and the task list to Hermes Desktop and the Webapp, and the same controls to the older Dashboard. Its backend passes the browser's WebSocket on to the gateway and adds the gateway's token on the server, so the browser never sees it. It adds no tools to the agent.
 
 ## The gateway
 

@@ -53,11 +53,6 @@ jobs:
       - run: npm ci
       - name: Test the oldest supported Hermes release
         run: npm run check:hermes-compatibility
-      - name: Test the newest checked Hermes release
-        run: npm run check:hermes-compatibility
-        env:
-          HERMES_COMPATIBILITY_IMAGE: nousresearch/hermes-agent:v1.1.0@sha256:33935c28e77a282086c6e976adb9887221b846fa7f8ef775a93b8b5d47f0c84e
-          HERMES_COMPATIBILITY_EXPECTED_VERSION: "1.1.0"
       - name: Test current Hermes image
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: npm run check:hermes-compatibility

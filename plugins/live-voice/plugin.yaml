@@ -8,7 +8,7 @@ author: Biel Carpi and Hermes Live contributors
 license: MIT
 homepage: https://github.com/bielcarpi/hermes-live-voice
 kind: standalone
-requires_hermes: ">=1.0.4"
+requires_hermes: ">=1.1.0"
 tags:
   - voice
   - local-voice
@@ -25,5 +25,3 @@ optional_env:
   - name: HERMES_LIVE_AUTH_TOKEN
     description: "Token of a gateway that asks for one. Written by hermes-live setup."
     secret: true
-provides_tools:
-  - hermes_live_status

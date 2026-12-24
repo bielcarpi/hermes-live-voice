@@ -9,8 +9,8 @@ const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
 const image = process.env.HERMES_COMPATIBILITY_IMAGE
-  ?? "nousresearch/hermes-agent:v1.0.4@sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b";
-const expectedVersion = process.env.HERMES_COMPATIBILITY_EXPECTED_VERSION ?? "1.0.4";
+  ?? "nousresearch/hermes-agent:v1.1.0@sha256:33935c28e77a282086c6e976adb9887221b846fa7f8ef775a93b8b5d47f0c84e";
+const expectedVersion = process.env.HERMES_COMPATIBILITY_EXPECTED_VERSION ?? "1.1.0";
 const suffix = `${process.pid}-${Date.now()}`;
 const container = `hermes-live-compat-${suffix}`;
 const volume = `hermes-live-compat-${suffix}`;
@@ -44,8 +44,8 @@ try {
   if (!version || (expectedVersion !== "*" && version !== expectedVersion)) {
     throw new Error(`Expected Hermes Agent v${expectedVersion}, received ${version ?? "unknown"}.`);
   }
-  if (expectedVersion === "*" && compareVersions(version, "1.0.4") < 0) {
-    throw new Error(`Hermes Agent v${version} is older than the supported minimum, v1.0.4.`);
+  if (expectedVersion === "*" && compareVersions(version, "1.1.0") < 0) {
+    throw new Error(`Hermes Agent v${version} is older than the supported minimum, v1.1.0.`);
   }
 
   await dockerExec(["mkdir", "-p", "/opt/data/plugins"]);
@@ -105,8 +105,15 @@ try {
     "assert relay._gateway_token() == 'relay-token'",
   ]);
 
+  await python([
+    "from hermes_cli.plugins import discover_plugins, get_plugin_manager",
+    "discover_plugins()",
+    "plugin = get_plugin_manager()._plugins['live-voice']",
+    "assert plugin.enabled and not plugin.error, plugin.error",
+  ]);
+
   // The catalog runs the same command on a submission.
-  const validation = await dockerExec(["hermes", "plugins", "validate", "/opt/data/plugins/live-voice"]);
+  const validation = await dockerExec(["hermes", "plugins", "validate", "--require-sdk", "/opt/data/plugins/live-voice"]);
   if (process.env.HERMES_COMPATIBILITY_VERBOSE) console.log(validation.trim());
 
   const authModule = (await python([

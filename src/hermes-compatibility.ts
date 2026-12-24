@@ -1,5 +1,5 @@
 export const HERMES_COMPATIBILITY = {
-  minimumVersion: "1.0.4",
+  minimumVersion: "1.1.0",
   testedVersion: "1.1.0",
   testedReleaseTag: "v1.1.0",
   testedImage: "nousresearch/hermes-agent:v1.1.0@sha256:33935c28e77a282086c6e976adb9887221b846fa7f8ef775a93b8b5d47f0c84e",

@@ -65,8 +65,6 @@ try {
     "examples/nginx.conf",
     "plugins/live-voice/plugin.yaml",
     "plugins/live-voice/__init__.py",
-    "plugins/live-voice/schemas.py",
-    "plugins/live-voice/tools.py",
     "plugins/live-voice/after-install.md",
     "plugins/live-voice/dashboard/manifest.json",
     "plugins/live-voice/dashboard/plugin_api.py",

@@ -7,7 +7,7 @@ import {
 
 describe("Hermes version compatibility", () => {
   it("parses current and legacy Hermes version output", () => {
-    expect(parseHermesVersion("Hermes Agent v1.0.4 (2026.9.24) · upstream 3158e077"))
+    expect(parseHermesVersion("Hermes Agent v1.1.0 (2026.12.23) · upstream 064c0c9d"))
       .toBe(HERMES_COMPATIBILITY.minimumVersion);
     expect(parseHermesVersion("Hermes v0.18.2")).toBe("0.18.2");
     expect(parseHermesVersion("Hermes development build")).toBeUndefined();
@@ -15,8 +15,7 @@ describe("Hermes version compatibility", () => {
 
   it("classifies the supported version range", () => {
     expect(classifyHermesVersion("0.20.0")).toBe("unsupported");
-    expect(classifyHermesVersion("1.0.3")).toBe("unsupported");
-    expect(classifyHermesVersion("1.0.4")).toBe("supported");
+    expect(classifyHermesVersion("1.0.8")).toBe("unsupported");
     expect(classifyHermesVersion("1.1.0")).toBe("tested");
     expect(classifyHermesVersion("1.2.0")).toBe("newer");
     expect(classifyHermesVersion("main")).toBe("unknown");

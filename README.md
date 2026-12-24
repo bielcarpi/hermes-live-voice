@@ -9,7 +9,7 @@ Talk to [Hermes Agent](https://github.com/NousResearch/hermes-agent) while it wo
 
 ## Quick start
 
-You need Hermes Agent 1.0.4 or newer (Desktop or the Webapp) and Node.js 20.3 or newer.
+You need Hermes Agent 1.1.0 or newer (Desktop or the Webapp) and Node.js 20.3 or newer.
 
 ```sh
 npm install --global hermes-live-voice
