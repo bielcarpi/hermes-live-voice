@@ -27,6 +27,3 @@ optional_env:
     secret: true
 provides_tools:
   - hermes_live_status
-provides_commands:
-  - live-voice
-entrypoint: __init__.py

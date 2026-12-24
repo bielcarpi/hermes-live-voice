@@ -70,8 +70,6 @@ def main() -> None:
         "requires_hermes: ",
         "provides_tools:",
         "- hermes_live_status",
-        "provides_commands:",
-        "- live-voice",
         "- name: HERMES_LIVE_AUTH_TOKEN",
     ]:
         if expected not in manifest:

@@ -50,6 +50,7 @@ const MAX_LEGACY_ENV_BYTES = 64 * 1024;
 const DEFAULT_GATEWAY_READY_TIMEOUT_MS = 15_000;
 const DEFAULT_LOCAL_PROVIDER_READY_TIMEOUT_MS = 30 * 60 * 1_000;
 const DEFAULT_HERMES_API_READY_TIMEOUT_MS = 45_000;
+const HERMES_PLUGIN_TIMEOUT_MS = 180_000;
 const DEFAULT_GATEWAY_PORT = 8788;
 const MAX_GATEWAY_PORT_CANDIDATES = 20;
 const MAX_LOCAL_VOICE_PORT_CANDIDATES = 20;
@@ -291,7 +292,7 @@ export async function runSetup(
   const replacedFormerPlugin = await removeFormerPlugin(
     { dir: pluginsDir },
     hermesCommand && options.enablePlugin && options.pluginsDir === undefined
-      ? (pluginId) => runner(hermesCommand, ["plugins", "remove", pluginId], { env })
+      ? (pluginId) => runner(hermesCommand, ["plugins", "remove", pluginId], { env, timeoutMs: HERMES_PLUGIN_TIMEOUT_MS })
       : undefined,
   );
   if (replacedFormerPlugin) {
@@ -591,7 +592,8 @@ async function enableHermesPlugin(
       error: "Hermes CLI was not found. Install Hermes or pass --hermes-command, then run `hermes plugins enable live-voice`.",
     };
   }
-  const result = await runner(command, ["plugins", "enable", PLUGIN_ID], { env });
+  // A fresh Hermes first installs its own default plugins, and this command waits for them.
+  const result = await runner(command, ["plugins", "enable", PLUGIN_ID], { env, timeoutMs: HERMES_PLUGIN_TIMEOUT_MS });
   if (result.code !== 0) {
     return {
       command,
