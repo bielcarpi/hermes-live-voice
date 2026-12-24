@@ -148,6 +148,41 @@ describe("setup", () => {
     });
   });
 
+  it("asks which voice to use when nothing is configured", async () => {
+    const answers = async (answer: string, machine: { platform: NodeJS.Platform; arch: string; totalMemoryBytes: number }) => {
+      const questions: string[] = [];
+      const secrets: string[] = [];
+      await expect(runSetup({
+        enablePlugin: false,
+        service: false,
+        nonInteractive: false,
+        json: false,
+      }, {
+        home: await temporaryHome(),
+        env: {},
+        ...machine,
+        gatewayEndpointProbe: async () => "available",
+        prompt: async (question) => { questions.push(question); return questions.length === 1 ? "9" : answer; },
+        promptSecret: async (question) => {
+          secrets.push(question);
+          if (secrets.length > 1) throw new Error("stop here");
+          return "hermes-api-key-for-this-test";
+        },
+      })).rejects.toThrow();
+      return { question: questions.at(-1), asked: questions.length, provider: secrets[1] };
+    };
+
+    const mac = { platform: "darwin" as const, arch: "arm64", totalMemoryBytes: 16 * 1024 ** 3 };
+    const onMac = await answers("3", mac);
+    expect(onMac.question).toMatch(/1\. This Mac.*\n.*2\. OpenAI.*\n.*3\. Gemini.*\nType a number \[1\]/u);
+    expect(onMac).toMatchObject({ asked: 2, provider: "Gemini API key: " });
+
+    const onLinux = await answers("", { ...mac, platform: "linux" });
+    expect(onLinux.question).not.toContain("This Mac");
+    expect(onLinux.provider).toBe("OpenAI API key: ");
+    expect((await answers("", { ...mac, totalMemoryBytes: 8 * 1024 ** 3 })).question).not.toContain("This Mac");
+  });
+
   it("fails non-interactively before writing when required secrets are absent", async () => {
     const home = await temporaryHome();
     await expect(runSetup({

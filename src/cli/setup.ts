@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
@@ -26,6 +26,7 @@ import {
 import { findExecutable, runCommand, type CommandRunner } from "./process.js";
 import { runServiceAction, type ServiceStatus } from "./service-manager.js";
 import {
+  MIN_MANAGED_LOCAL_MEMORY_BYTES,
   localVoiceStartupProgress,
   probeLocalVoiceEndpoint,
   resolveLocalVoiceCommand,
@@ -167,7 +168,7 @@ export async function runSetup(
   const existing = await readManagedConfig({ path: managedConfigPath, home });
   const legacy = await readLegacyHermesEnvironment(hermesHome);
   const inherited = firstDefinedEnvironment(env, existing.values, legacy);
-  const provider = selectProvider(options, inherited);
+  const provider = await selectProvider(options, inherited, dependencies);
   const hermesCommand = options.hermesCommand
     ? await findCommand(options.hermesCommand, env)
     : await findCommand("hermes", env);
@@ -471,7 +472,7 @@ export function printSetupHelp(): void {
 Configure voice, install the Hermes plugin, verify both runtimes, and start the gateway.
 
 Options:
-  --provider <openai|gemini|local|mock>  Provider (default: existing config, available hosted key, or OpenAI)
+  --provider <openai|gemini|local|mock>  Voice (default: the configured one, or setup asks)
   --hermes-url <url>               Hermes API Server URL
   --config <path>                  Managed config path
   --plugins-dir <path>             Hermes plugins directory
@@ -506,16 +507,40 @@ function printSetupReport(report: SetupReport): void {
   }
 }
 
-function selectProvider(
+async function selectProvider(
   options: SetupOptions,
   inherited: Record<string, string | undefined>,
-): RealtimeProvider {
+  dependencies: SetupDependencies,
+): Promise<RealtimeProvider> {
   if (options.provider) return options.provider;
   const configured = inherited.HERMES_LIVE_PROVIDER;
   if (configured === "local" || configured === "gemini" || configured === "openai" || configured === "mock") return configured;
-  if (inherited.OPENAI_API_KEY) return "openai";
-  if (inherited.GEMINI_API_KEY || inherited.GOOGLE_API_KEY) return "gemini";
-  return "openai";
+  const detected = inherited.OPENAI_API_KEY
+    ? "openai"
+    : inherited.GEMINI_API_KEY || inherited.GOOGLE_API_KEY ? "gemini" : undefined;
+  const canAsk = !options.nonInteractive && !options.json && (dependencies.prompt || stdin.isTTY);
+  if (!canAsk) return detected ?? "openai";
+
+  const memoryBytes = dependencies.totalMemoryBytes ?? totalmem();
+  const choices: { provider: RealtimeProvider; label: string }[] = [
+    ...(supportsManagedLocalService(dependencies) && memoryBytes >= MIN_MANAGED_LOCAL_MEMORY_BYTES
+      ? [{ provider: "local" as const, label: "This Mac. Private and free. Downloads about 3 GB." }]
+      : []),
+    { provider: "openai", label: "OpenAI Realtime. Needs an OpenAI API key." },
+    { provider: "gemini", label: "Gemini Live. Needs a Gemini API key." },
+  ];
+  const preselected = Math.max(0, choices.findIndex((choice) => choice.provider === detected));
+  const question = [
+    "Which voice do you want to use?",
+    ...choices.map((choice, index) => `  ${index + 1}. ${choice.label}`),
+    `Type a number [${preselected + 1}]: `,
+  ].join("\n");
+  const ask = dependencies.prompt ?? promptText;
+  for (;;) {
+    const answer = (await ask(question)).trim();
+    const choice = choices[answer === "" ? preselected : Number(answer) - 1];
+    if (choice) return choice.provider;
+  }
 }
 
 async function requireSecret(
