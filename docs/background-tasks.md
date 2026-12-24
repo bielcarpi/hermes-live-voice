@@ -15,7 +15,7 @@ When you ask for something by voice that takes a while, the gateway starts it as
 | `cancelled` | Stopped |
 | `unknown` | The gateway lost track of it. It may or may not have finished |
 
-You get a notification when a task ends. It stays unread until you mark it read, so you don't miss one that finished while voice was off. If voice is on and nobody is talking, you also hear it. With Gemini the spoken notice sometimes doesn't come.
+You get a notification when a task ends. It counts as new until you open the task list and close it again, so you don't miss one that finished while voice was off. If voice is on and nobody is talking, you also hear it. With Gemini the spoken notice sometimes doesn't come.
 
 ## One at a time
 

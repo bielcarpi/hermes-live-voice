@@ -19,7 +19,7 @@ export const TASK_STATE_LABELS = {
   queued: "Queued",
   running: "Running",
   stopping: "Stopping",
-  completed: "Completed",
+  completed: "Done",
   failed: "Failed",
   cancelled: "Stopped",
   unknown: "Check status",
@@ -266,7 +266,7 @@ export class VoiceController {
           .catch((error) => this.notify("warning", errorText(error, "The microphone did not pause.")));
       }),
       client.on("task.notification", (message) => {
-        if (!message.notification.acknowledged) this.notify("success", clamp(message.notification.message));
+        if (!message.notification.acknowledged && !this.state.get().tasksOpen) this.notify("success", clamp(message.notification.message));
       }),
       client.on("task.failed", (message) => this.notify("danger", clamp(message.error.message))),
       client.on("task.unknown", (message) => this.notify("warning", clamp(message.error.message))),
@@ -406,9 +406,16 @@ export class VoiceController {
     this.request(key, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
   }
 
-  markRead(notification) {
-    this.request(`ack:${notification.taskId}`, () =>
-      this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+  /** Closing the list marks what it showed as read. */
+  toggleTasks() {
+    const open = !this.state.get().tasksOpen;
+    this.update({ tasksOpen: open, ...(open ? { notice: null } : {}) });
+    if (open || !this.voiceReady) return;
+    for (const { notification } of taskItems(this.state.get().snapshot)) {
+      if (!notification) continue;
+      this.request(`ack:${notification.taskId}`, () =>
+        this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+    }
   }
 
   loadResult(task) {

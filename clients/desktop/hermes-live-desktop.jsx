@@ -47,7 +47,7 @@ function VoiceButton({ voice }) {
   );
 }
 
-function TaskRow({ voice, item, pending, connected }) {
+function TaskRow({ voice, item, pending }) {
   const { task, notification } = item;
   const result = task.result ?? {};
   const detail = result.output || result.summary || task.error?.message || "";
@@ -59,7 +59,7 @@ function TaskRow({ voice, item, pending, connected }) {
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {task.title || "Background task"}
         </span>
-        <span style={{ opacity: 0.7 }}>{TASK_STATE_LABELS[task.state] ?? task.state}</span>
+        <span style={{ opacity: 0.7 }}>{`${TASK_STATE_LABELS[task.state] ?? task.state}${notification ? " · new" : ""}`}</span>
         {active ? (
           <Button
             type="button"
@@ -71,19 +71,8 @@ function TaskRow({ voice, item, pending, connected }) {
             Stop
           </Button>
         ) : null}
-        {notification ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={!connected || pending.includes(`ack:${task.taskId}`)}
-            onClick={() => voice.markRead(notification)}
-          >
-            Mark read
-          </Button>
-        ) : null}
       </div>
-      {progressText(task.progress) ? <span style={{ opacity: 0.7 }}>{progressText(task.progress)}</span> : null}
+      {active && progressText(task.progress) ? <span style={{ opacity: 0.7 }}>{progressText(task.progress)}</span> : null}
       {detail || needsFullResult ? (
         <details onToggle={(event) => event.currentTarget.open && voice.loadResult(task)}>
           <summary style={{ cursor: "pointer", opacity: 0.8 }}>
@@ -130,7 +119,7 @@ function VoiceStrip({ voice }) {
               variant="ghost"
               size="xs"
               aria-expanded={view.tasksOpen}
-              onClick={() => voice.update({ tasksOpen: !view.tasksOpen })}
+              onClick={() => voice.toggleTasks()}
             >
               {["Tasks", activeCount ? `${activeCount} running` : "", unreadCount ? `${unreadCount} new` : ""].filter(Boolean).join(" · ")}
             </Button>
@@ -158,7 +147,7 @@ function VoiceStrip({ voice }) {
       {showTasks && view.tasksOpen ? (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }}>
           {items.map((item) => (
-            <TaskRow key={item.task.taskId} voice={voice} item={item} pending={view.pending} connected={connected} />
+            <TaskRow key={item.task.taskId} voice={voice} item={item} pending={view.pending} />
           ))}
         </ul>
       ) : null}

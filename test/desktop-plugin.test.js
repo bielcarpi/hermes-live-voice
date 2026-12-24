@@ -100,7 +100,7 @@ describe("Hermes Desktop plugin bundle", () => {
     expect(page.button("Unmute")).toBeDefined();
   });
 
-  it("stops one exact task and marks its update as read", async () => {
+  it("stops one exact task, and marks its result as read when the list closes", async () => {
     const page = await mountDesktop({ tasks: [runningTask] });
     await page.click("Start Live Voice");
     await page.waitFor(() => expect(page.text()).toContain("Tasks · 1 running"));
@@ -112,11 +112,11 @@ describe("Hermes Desktop plugin bundle", () => {
       result: { summary: "Audit done", output: "Audit done", truncated: false } });
     await page.send({ type: "task.notification", taskId, sequence: 4, occurredAt: 3_100, notification: {
       notificationId: "note_1", kind: "completed", delivery: "when_idle", createdAt: 3_100,
-      message: "“Repository audit” completed.", acknowledged: false,
+      message: "“Repository audit” is done.", acknowledged: false,
     } });
-    await page.waitFor(() => expect(page.button("Mark read")).toBeDefined());
-    expect(page.text()).toContain("“Repository audit” completed.");
-    await page.click("Mark read");
+    await page.waitFor(() => expect(page.text()).toContain("Done · new"));
+    expect(page.requests.some((request) => request.type === "task.notification.ack")).toBe(false);
+    await page.click("Tasks · 1 new");
     await page.waitFor(() => expect(page.requests.find((request) => request.type === "task.notification.ack")).toMatchObject({
       taskId, notificationId: "note_1",
     }));

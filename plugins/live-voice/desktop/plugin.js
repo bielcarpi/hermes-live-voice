@@ -2401,7 +2401,7 @@ var TASK_STATE_LABELS = {
   queued: "Queued",
   running: "Running",
   stopping: "Stopping",
-  completed: "Completed",
+  completed: "Done",
   failed: "Failed",
   cancelled: "Stopped",
   unknown: "Check status"
@@ -2614,7 +2614,7 @@ var VoiceController = class {
         void this.audio?.stopMicrophone({ endTurn: false }).then(() => this.notify("neutral", "Microphone paused by voice command.")).catch((error) => this.notify("warning", errorText(error, "The microphone did not pause.")));
       }),
       client.on("task.notification", (message) => {
-        if (!message.notification.acknowledged) this.notify("success", clamp(message.notification.message));
+        if (!message.notification.acknowledged && !this.state.get().tasksOpen) this.notify("success", clamp(message.notification.message));
       }),
       client.on("task.failed", (message) => this.notify("danger", clamp(message.error.message))),
       client.on("task.unknown", (message) => this.notify("warning", clamp(message.error.message))),
@@ -2740,8 +2740,15 @@ var VoiceController = class {
     if (!this.voiceReady) return this.requestOverHttp(key, `/tasks/${task.taskId}/stop`, { method: "POST" });
     this.request(key, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
   }
-  markRead(notification) {
-    this.request(`ack:${notification.taskId}`, () => this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+  /** Closing the list marks what it showed as read. */
+  toggleTasks() {
+    const open = !this.state.get().tasksOpen;
+    this.update({ tasksOpen: open, ...open ? { notice: null } : {} });
+    if (open || !this.voiceReady) return;
+    for (const { notification } of taskItems(this.state.get().snapshot)) {
+      if (!notification) continue;
+      this.request(`ack:${notification.taskId}`, () => this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
+    }
   }
   loadResult(task) {
     if (!task.result?.truncated || task.result.output !== void 0) return;
@@ -2783,7 +2790,7 @@ function VoiceButton({ voice }) {
     }
   );
 }
-function TaskRow({ voice, item, pending, connected }) {
+function TaskRow({ voice, item, pending }) {
   const { task, notification } = item;
   const result = task.result ?? {};
   const detail = result.output || result.summary || task.error?.message || "";
@@ -2792,7 +2799,7 @@ function TaskRow({ voice, item, pending, connected }) {
   return /* @__PURE__ */ jsxs("li", { "data-voice-task": task.taskId, style: { display: "grid", gap: "0.25rem", padding: "0.375rem 0" }, children: [
     /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem" }, children: [
       /* @__PURE__ */ jsx("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: task.title || "Background task" }),
-      /* @__PURE__ */ jsx("span", { style: { opacity: 0.7 }, children: TASK_STATE_LABELS[task.state] ?? task.state }),
+      /* @__PURE__ */ jsx("span", { style: { opacity: 0.7 }, children: `${TASK_STATE_LABELS[task.state] ?? task.state}${notification ? " · new" : ""}` }),
       active ? /* @__PURE__ */ jsx(
         Button,
         {
@@ -2803,20 +2810,9 @@ function TaskRow({ voice, item, pending, connected }) {
           onClick: () => voice.stopTask(task),
           children: "Stop"
         }
-      ) : null,
-      notification ? /* @__PURE__ */ jsx(
-        Button,
-        {
-          type: "button",
-          variant: "ghost",
-          size: "xs",
-          disabled: !connected || pending.includes(`ack:${task.taskId}`),
-          onClick: () => voice.markRead(notification),
-          children: "Mark read"
-        }
       ) : null
     ] }),
-    progressText(task.progress) ? /* @__PURE__ */ jsx("span", { style: { opacity: 0.7 }, children: progressText(task.progress) }) : null,
+    active && progressText(task.progress) ? /* @__PURE__ */ jsx("span", { style: { opacity: 0.7 }, children: progressText(task.progress) }) : null,
     detail || needsFullResult ? /* @__PURE__ */ jsxs("details", { onToggle: (event) => event.currentTarget.open && voice.loadResult(task), children: [
       /* @__PURE__ */ jsx("summary", { style: { cursor: "pointer", opacity: 0.8 }, children: task.state === "completed" ? "Result" : "Details" }),
       /* @__PURE__ */ jsx("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "16rem", overflow: "auto", margin: "0.25rem 0 0" }, children: pending.includes(`get:${task.taskId}`) ? "Loading…" : detail })
@@ -2850,7 +2846,7 @@ function VoiceStrip({ voice }) {
           variant: "ghost",
           size: "xs",
           "aria-expanded": view.tasksOpen,
-          onClick: () => voice.update({ tasksOpen: !view.tasksOpen }),
+          onClick: () => voice.toggleTasks(),
           children: ["Tasks", activeCount ? `${activeCount} running` : "", unreadCount ? `${unreadCount} new` : ""].filter(Boolean).join(" · ")
         }
       ) : null,
@@ -2871,7 +2867,7 @@ function VoiceStrip({ voice }) {
         }
       ) : null
     ] }) : null,
-    showTasks && view.tasksOpen ? /* @__PURE__ */ jsx("ul", { style: { listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }, children: items.map((item) => /* @__PURE__ */ jsx(TaskRow, { voice, item, pending: view.pending, connected }, item.task.taskId)) }) : null,
+    showTasks && view.tasksOpen ? /* @__PURE__ */ jsx("ul", { style: { listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }, children: items.map((item) => /* @__PURE__ */ jsx(TaskRow, { voice, item, pending: view.pending }, item.task.taskId)) }) : null,
     notice ? /* @__PURE__ */ jsxs("div", { role: notice.tone === "danger" ? "alert" : "status", style: { display: "flex", alignItems: "center", gap: "0.375rem" }, children: [
       /* @__PURE__ */ jsx("span", { style: { flex: 1, opacity: 0.85 }, children: notice.text }),
       /* @__PURE__ */ jsx(Button, { type: "button", variant: "ghost", size: "icon-xs", "aria-label": "Dismiss", onClick: () => voice.notify(), children: /* @__PURE__ */ jsx(icons.X, {}) })
