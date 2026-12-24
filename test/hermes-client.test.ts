@@ -652,6 +652,30 @@ describe("HermesClient", () => {
       expect(JSON.parse(String(init?.body))).toMatchObject({ choice: "deny", resolve_all: true });
     });
 
+    it("stops the answer in Hermes when the user interrupts it", async () => {
+      const interrupt = new AbortController();
+      const encoder = new TextEncoder();
+      const events = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ event: "assistant.delta", run_id: "run_1", delta: "Yes" })}\n\n`));
+          interrupt.signal.addEventListener("abort", () => controller.error(interrupt.signal.reason));
+        },
+      });
+      const { result } = await ask(events, {
+        signal: interrupt.signal,
+        sessionKey: "agent:main:hermes-live:user:alice",
+        onText: () => interrupt.abort(new Error("The user is talking.")),
+      });
+      expect(result).toBeInstanceOf(Error);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+      const [url, init] = fetchMock.mock.calls[3]!;
+      expect(url).toBe("http://127.0.0.1:8642/v1/runs/run_1/stop");
+      expect(init).toMatchObject({
+        method: "POST",
+        headers: { "X-Hermes-Session-Key": "agent:main:hermes-live:user:alice" },
+      });
+    });
+
     it("keeps an answer that is complete when the events after it cannot be read", async () => {
       const encoder = new TextEncoder();
       const { result } = await ask(new ReadableStream<Uint8Array>({

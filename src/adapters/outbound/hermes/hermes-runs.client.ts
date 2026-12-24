@@ -424,8 +424,10 @@ export class HermesClient implements HermesRunsPort {
     );
     let answer: HermesSessionChatResult | undefined;
     let streamed = false;
+    let runId: string | undefined;
     try {
       for await (const event of events) {
+        if (typeof event.run_id === "string") runId = event.run_id;
         switch (event.event) {
           case "assistant.delta":
             if (typeof event.delta !== "string" || !event.delta) break;
@@ -475,7 +477,14 @@ export class HermesClient implements HermesRunsPort {
     } catch (error) {
       // The answer is complete by now. The events after it repeat the whole
       // turn, tool output included, and can be too large to read.
-      if (!answer) throw error;
+      if (!answer) {
+        // Hermes only notices a closed stream after a while, and until then the
+        // next question in this chat waits.
+        if (runId && options.signal?.aborted) {
+          void this.stopRun(runId, options.sessionKey ? { sessionKey: options.sessionKey } : {}).catch(() => undefined);
+        }
+        throw error;
+      }
     }
     if (!answer) throw new Error("Hermes ended the chat reply before it was complete.");
     return answer;
