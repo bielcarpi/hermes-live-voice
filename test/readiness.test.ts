@@ -117,7 +117,6 @@ describe("readiness", () => {
       model: "huggingface/speech-to-speech",
       endpoint: "ws://127.0.0.1:8765/[redacted-path]",
       implementation: "huggingface/speech-to-speech",
-      voice: "Aiden",
     });
   });
 

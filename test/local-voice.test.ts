@@ -1,13 +1,12 @@
 import { createServer } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildLocalVoiceCommand,
   HUGGINGFACE_SPEECH_TO_SPEECH_VERSION,
-  MANAGED_LOCAL_MAX_NEW_TOKENS,
-  MANAGED_LOCAL_MIN_SILENCE_MS,
+  MANAGED_LOCAL_ENTRYPOINT,
   MIN_MANAGED_LOCAL_MEMORY_BYTES,
   localVoiceStartupProgress,
   probeLocalVoiceEndpoint,
@@ -33,17 +32,30 @@ describe("managed local voice launcher", () => {
     });
     expect(command.args).toEqual([
       "run", "--isolated", "--no-env-file", "--no-config", "--directory", "/test",
-      "--python", "3.12", "--with",
-      `speech-to-speech==${HUGGINGFACE_SPEECH_TO_SPEECH_VERSION}`,
+      "--python", "3.12",
+      "--with", `speech-to-speech[kokoro]==${HUGGINGFACE_SPEECH_TO_SPEECH_VERSION}`,
+      "--with", expect.stringMatching(/^en_core_web_sm @ https:\/\/github\.com\/explosion\/.+#sha256=[a-f0-9]{64}$/u),
       "python", "/test/huggingface-realtime-entry.py",
       "serve", "--mac-optimal-settings", "--no_enable_live_transcription",
-      "--model_name", "mlx-community/Qwen3.5-2B-4bit",
-      "--llm_gen_max_new_tokens", String(MANAGED_LOCAL_MAX_NEW_TOKENS),
-      "--host", "127.0.0.1", "--port", "9876",
-      "--min_silence_ms", String(MANAGED_LOCAL_MIN_SILENCE_MS),
-      "--num_pipelines", "1",
+      "--tts", "kokoro", "--kokoro_voice", "af_heart", "--kokoro_lang_code", "a",
+      "--host", "127.0.0.1", "--port", "9876", "--num_pipelines", "1",
+      "--min_silence_ms", "250", "--speculative_reopen_ms", "150", "--smart_turn_max_wait_ms", "1200",
     ]);
-    expect(command.args).not.toContain("--local_mac_optimal_settings");
+  });
+
+  it("picks the speech model from the name of the voice", () => {
+    const args = (voice: string) => buildLocalVoiceCommand({
+      uv: "uv", endpoint: "ws://127.0.0.1:8765/v1/realtime", voice, platform: "darwin", arch: "arm64",
+    }).args.join(" ");
+
+    expect(args("em_alex")).toContain("--tts kokoro --kokoro_voice em_alex --kokoro_lang_code e");
+    expect(args("Ryan")).toContain("--tts qwen3 --qwen3_tts_speaker Ryan");
+    expect(args("Ryan")).not.toMatch(/kokoro|en_core_web_sm/u);
+  });
+
+  it("pins the speech-to-speech version that the entry point accepts", async () => {
+    await expect(readFile(MANAGED_LOCAL_ENTRYPOINT, "utf8")).resolves
+      .toContain(`EXPECTED_VERSION = "${HUGGINGFACE_SPEECH_TO_SPEECH_VERSION}"`);
   });
 
   it("rejects remote launch targets and unsupported managed platforms", () => {
@@ -63,7 +75,7 @@ describe("managed local voice launcher", () => {
 
   it("fails before model download when an Apple Silicon Mac lacks memory headroom", async () => {
     await expect(resolveLocalVoiceCommand({
-      local: { url: "ws://127.0.0.1:8765/v1/realtime", voice: "Aiden", allowRemote: false },
+      local: { url: "ws://127.0.0.1:8765/v1/realtime", allowRemote: false },
     }, {
       platform: "darwin",
       arch: "arm64",
@@ -79,7 +91,7 @@ describe("managed local voice launcher", () => {
       _env: NodeJS.ProcessEnv,
     ) => 0);
     await runLocalVoiceCommand(["run"], {
-      local: { url: "ws://localhost:8765/v1/realtime", voice: "Aiden", allowRemote: false },
+      local: { url: "ws://localhost:8765/v1/realtime", allowRemote: false },
     }, {
       env: { PATH: "/safe" },
       platform: "darwin",
@@ -117,7 +129,7 @@ describe("managed local voice launcher", () => {
     const log = vi.spyOn(console, "log").mockImplementation((value) => output.push(String(value)));
     try {
       await runLocalVoiceCommand(["status"], {
-        local: { url: "ws://127.0.0.1:8765/v1/realtime", voice: "Aiden", allowRemote: false },
+        local: { url: "ws://127.0.0.1:8765/v1/realtime", allowRemote: false },
       }, {
         home,
         platform: "darwin",
@@ -140,10 +152,12 @@ describe("managed local voice launcher", () => {
     expect(localVoiceStartupProgress("Resolved 193 packages")).toBe("Installing the pinned local voice runtime.");
     expect(localVoiceStartupProgress("Loading Parakeet TDT model: parakeet on mps"))
       .toBe("Loading the local transcription model.");
-    expect(localVoiceStartupProgress("LLM Backend: mlx-lm"))
-      .toBe("Loading the local language model.");
     expect(localVoiceStartupProgress("Loading Qwen3-TTS model: private/model via mlx-audio"))
       .toBe("Loading the local speech model.");
+    expect(localVoiceStartupProgress("Loading Kokoro model: mlx-community/Kokoro-82M-bf16 on mps"))
+      .toBe("Loading the local speech model.");
+    expect(localVoiceStartupProgress("Warming up KokoroTTSHandler"))
+      .toBe("Warming up local speech output. This is the last model stage.");
     expect(localVoiceStartupProgress("INFO: Application startup complete."))
       .toBe("Local voice models are ready. Verifying the private voice session.");
     expect(localVoiceStartupProgress("unrecognized raw log detail")).toBeUndefined();

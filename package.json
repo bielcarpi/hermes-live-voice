@@ -61,7 +61,7 @@
     "websocket"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.3"
   },
   "bin": {
     "hermes-live": "dist/cli.js"

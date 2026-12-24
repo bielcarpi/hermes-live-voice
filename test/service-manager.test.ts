@@ -33,6 +33,7 @@ describe("service manager", () => {
     expect(definition).toContain("/usr/local/bin/node");
     expect(definition).toContain("HERMES_LIVE_CONFIG_FILE");
     expect(definition).toContain("<key>RunAtLoad</key>");
+    expect(definition).toContain("<key>ProcessType</key>\n  <string>Interactive</string>");
     expect(definition).toContain("<integer>5</integer>");
     expect(definition).not.toContain("API_KEY=");
   });

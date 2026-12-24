@@ -1,5 +1,12 @@
 const NOTIFICATION_TOKEN_PATTERN = /^[a-f0-9]{32}$/u;
 
+/** Sent to Hermes with each chat turn whose answer is read aloud word for word. */
+export const SPOKEN_ANSWER_INSTRUCTIONS = [
+  "The user is talking to you, and your reply is read aloud. Answer the way you would in conversation, in the user's language: one to three short sentences, unless they ask for detail.",
+  "Start with the answer. Do not say what you are about to do, and do not use Markdown, lists, tables or code, or read out web addresses and file paths.",
+  "If the full answer is long, give the gist.",
+].join(" ");
+
 export function buildSystemInstruction(
   notificationToken?: string,
   trustDeclaredReadOnly = false,

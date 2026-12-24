@@ -160,6 +160,8 @@ ${argumentsXml}
   </dict>
   <key>WorkingDirectory</key>
   <string>${xmlEscape(resolved.home)}</string>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

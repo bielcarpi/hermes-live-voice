@@ -14,10 +14,13 @@ import {
   type ServiceStatus,
 } from "./service-manager.js";
 
-export const HUGGINGFACE_SPEECH_TO_SPEECH_VERSION = "1.0.0";
+export const HUGGINGFACE_SPEECH_TO_SPEECH_VERSION = "1.1.0";
 export const MIN_MANAGED_LOCAL_MEMORY_BYTES = 12 * 1024 * 1024 * 1024;
-export const MANAGED_LOCAL_MIN_SILENCE_MS = 700;
-export const MANAGED_LOCAL_MAX_NEW_TOKENS = 96;
+export const DEFAULT_LOCAL_VOICE = "af_heart";
+// Kokoro's voices are named after their language and gender: af_heart, em_alex.
+const KOKORO_VOICE = /^([abefhip])[fm]_[a-z]+$/u;
+// Kokoro needs this to pronounce English, and would try to install it with pip.
+const SPACY_ENGLISH = "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85";
 export const MANAGED_LOCAL_ENTRYPOINT = fileURLToPath(
   new URL("../../assets/huggingface-realtime-entry.py", import.meta.url),
 );
@@ -153,14 +156,11 @@ export function localVoiceStartupProgress(logs: string): string | undefined {
   if (/Uvicorn running on|realtime server.*(?:ready|running)|application startup complete/iu.test(logs)) {
     return "Local voice models are ready. Verifying the private voice session.";
   }
-  if (/Qwen3-TTS.*(?:warmed up|model loaded)|warming up Qwen3TTSHandler/iu.test(logs)) {
+  if (/(?:Qwen3|Kokoro).*(?:warmed up|loaded successfully|model loaded)|warming up (?:Qwen3|Kokoro)TTSHandler/iu.test(logs)) {
     return "Warming up local speech output. This is the last model stage.";
   }
-  if (/Loading Qwen3-TTS|mlx-audio.*Qwen3/iu.test(logs)) {
+  if (/Loading (?:Qwen3-TTS|Kokoro)|mlx-audio.*Qwen3/iu.test(logs)) {
     return "Loading the local speech model.";
-  }
-  if (/LLM Language Model Handler setup|LLM Backend:|mlx[-_ ]lm|Loading.*Qwen3(?:\.5)?/iu.test(logs)) {
-    return "Loading the local language model.";
   }
   if (/Parakeet|speech.to.text|STT/iu.test(logs)) {
     return "Loading the local transcription model.";
@@ -220,6 +220,7 @@ export async function resolveLocalVoiceCommand(
   return buildLocalVoiceCommand({
     uv,
     endpoint: config.local.url,
+    voice: config.local.voice,
     platform,
     arch,
     caBundle: findMacCaBundle(env, platform),
@@ -229,6 +230,7 @@ export async function resolveLocalVoiceCommand(
 export function buildLocalVoiceCommand(input: {
   uv: string;
   endpoint: string;
+  voice?: string;
   platform: NodeJS.Platform;
   arch: string;
   caBundle?: string;
@@ -252,6 +254,8 @@ export function buildLocalVoiceCommand(input: {
   }
   const host = endpoint.hostname === "localhost" ? "127.0.0.1" : endpoint.hostname.replace(/^\[(.*)\]$/u, "$1");
   const runtimeEntrypoint = input.runtimeEntrypoint ?? MANAGED_LOCAL_ENTRYPOINT;
+  const voice = input.voice ?? DEFAULT_LOCAL_VOICE;
+  const kokoroLanguage = KOKORO_VOICE.exec(voice)?.[1];
   return {
     command: input.uv,
     environment: {
@@ -271,8 +275,9 @@ export function buildLocalVoiceCommand(input: {
       dirname(runtimeEntrypoint),
       "--python",
       "3.12",
-      "--with",
-      `speech-to-speech==${HUGGINGFACE_SPEECH_TO_SPEECH_VERSION}`,
+      ...(kokoroLanguage
+        ? ["--with", `speech-to-speech[kokoro]==${HUGGINGFACE_SPEECH_TO_SPEECH_VERSION}`, "--with", SPACY_ENGLISH]
+        : ["--with", `speech-to-speech==${HUGGINGFACE_SPEECH_TO_SPEECH_VERSION}`]),
       "python",
       runtimeEntrypoint,
       "serve",
@@ -280,25 +285,23 @@ export function buildLocalVoiceCommand(input: {
       // Partial STT competes with final transcription on the shared Apple GPU.
       // Managed routing only needs the completed transcript.
       "--no_enable_live_transcription",
-      "--model_name",
-      "mlx-community/Qwen3.5-2B-4bit",
-      // Voice turns must stay short. Upstream holds one shared MLX lock for
-      // the whole LLM generation, so its 1,024-token default can block TTS
-      // and interruption for far longer than a live conversation can tolerate.
-      "--llm_gen_max_new_tokens",
-      String(MANAGED_LOCAL_MAX_NEW_TOKENS),
+      ...(kokoroLanguage
+        ? ["--tts", "kokoro", "--kokoro_voice", voice, "--kokoro_lang_code", kokoroLanguage]
+        : ["--tts", "qwen3", "--qwen3_tts_speaker", voice]),
       "--host",
       host,
       "--port",
       String(port),
-      // The upstream 64ms default starts speculative LLM work during normal
-      // sentence pauses. On a shared Apple GPU that generation can delay VAD
-      // revision and interruption for tens of seconds. Wait through ordinary
-      // pauses; the adapter supplies a bounded silence tail for manual stops.
-      "--min_silence_ms",
-      String(MANAGED_LOCAL_MIN_SILENCE_MS),
       "--num_pipelines",
       "1",
+      // A turn ends after a short silence when Smart Turn hears a finished
+      // sentence, and after about a second when it does not.
+      "--min_silence_ms",
+      "250",
+      "--speculative_reopen_ms",
+      "150",
+      "--smart_turn_max_wait_ms",
+      "1200",
     ],
   };
 }

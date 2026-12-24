@@ -34,14 +34,23 @@ Choose local voice explicitly:
 hermes-live setup --provider local
 ```
 
-On Apple Silicon, this uses `uv` to install and run `speech-to-speech==1.0.0`.
-The managed voice stack uses Parakeet STT, a 4-bit MLX language model, Qwen3-TTS, VAD, and realtime WebSocket transport.
-It installs a private launchd service and waits for the models.
-Then it proves a structured task tool call and spoken receipt before it starts the gateway.
-This warms the first real inference path.
-No second terminal is needed.
+On an Apple Silicon Mac, setup uses [uv](https://docs.astral.sh/uv/) to install `speech-to-speech` 1.1.0 and runs it as a private launchd service. Three models run on your Mac, about 3 GB to download:
 
-The managed profile requires at least 12 GB of physical memory; use 16 GB or more when possible. Setup checks this before downloading models. Other applications and available memory can strongly affect speech latency. Setup moves an implicit local endpoint to a nearby free port when needed; an explicit `HERMES_LIVE_LOCAL_URL` is never changed.
+- Smart Turn, which decides when you have finished talking
+- Parakeet, which turns your speech into text
+- Kokoro, which reads the answers aloud
+
+Hermes writes the answers with the model you chose there, and local voice reads each sentence as soon as Hermes finishes it. If that model is also local, nothing you say leaves your Mac.
+
+You need 12 GB of memory; the speech server uses about 4 GB while it runs. Setup checks the memory before it downloads anything. If the default port is taken, setup picks a free one nearby; it never changes a `HERMES_LIVE_LOCAL_URL` that you set.
+
+### Languages and voices
+
+Parakeet understands 25 European languages. Kokoro speaks English, Spanish, French, Italian, Portuguese and Hindi, and switches voice with the language of the answer.
+
+`HERMES_LIVE_LOCAL_VOICE` sets the voice, `af_heart` by default. Any [Kokoro voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) in those languages works. A Qwen3-TTS voice such as `Aiden` or `Ryan` runs that model instead. It also speaks German, Russian, Chinese, Japanese and Korean, but it is a 2.5 GB download and slower. Run `hermes-live setup` again after you change the voice.
+
+### Commands
 
 The `hermes-live local` commands are for diagnostics and development:
 
@@ -63,10 +72,7 @@ HERMES_LIVE_LOCAL_URL=ws://127.0.0.1:8765/v1/realtime
 
 Local endpoints must be loopback by default. A trusted network endpoint requires `HERMES_LIVE_LOCAL_ALLOW_REMOTE=true`; public endpoints must also use `wss://`. The upstream server has no authentication of its own, so do not expose it directly.
 
-Short plain-text Hermes answers are spoken exactly. Longer answers, Markdown,
-links, and error replies pass through the local model for a brief spoken summary
-with tools disabled. Speech recognition still depends on the configured upstream
-STT model; this does not add Mandarin recognition to the managed Parakeet profile.
+Local voice reads up to 700 characters of an answer. The rest stays in the chat, and so do code, tables and links.
 
 Saved-chat requests wait up to two minutes for Hermes tools and the final answer.
 Set `HERMES_LIVE_HERMES_CHAT_TIMEOUT_MS` in the managed configuration when a

@@ -275,6 +275,8 @@ function summarizeLiveEvent(event: LiveModelEvent): Record<string, unknown> {
       return { type: "input_speech_started", provider: event.provider };
     case "input_speech_stopped":
       return { type: "input_speech_stopped", provider: event.provider };
+    case "input_speech_dismissed":
+      return { type: "input_speech_dismissed", provider: event.provider };
     case "response":
       return { type: "response", status: event.status };
   }

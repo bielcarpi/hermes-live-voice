@@ -1,148 +1,186 @@
-"""Hermes Live entrypoint for the pinned Hugging Face realtime server.
+"""The speech server that Hermes Live runs on Apple Silicon Macs.
 
-speech-to-speech 1.0.0 publishes the OpenAI Realtime ``create_response``
-turn-detection field but always starts an LLM response after final STT. Hermes
-Live needs the documented false setting so it can route explicit background
-commands without a second, conflicting model decision.
+Hermes writes the answers. This server only turns speech into text and reads
+text aloud, so speech-to-speech starts here without a language model.
 """
 
 from __future__ import annotations
 
-import importlib
+import sys
 from importlib.metadata import version
-from typing import Any
+from typing import Any, Iterator
 
 
-EXPECTED_VERSION = "1.0.0"
+EXPECTED_VERSION = "1.1.0"
+MAX_TEXT_CHARS = 2_000
+VOICE_LANGUAGES = {
+    "kokoro": ("en", "es", "fr", "hi", "it", "pt"),
+    "qwen3": ("de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh"),
+}
+# Kokoro's sentences come without the silence around them.
+PAUSE_SECONDS = 0.15
+SAMPLE_RATE = 16_000
+# MLX keeps freed memory for reuse and sets no limit of its own.
+MLX_CACHE_BYTES = 512 * 1024 * 1024
 
 
-class _SilentContentConsole:
-    """Drop upstream transcript rendering from the managed service logs."""
-
-    def print(self, *_args: Any, **_kwargs: Any) -> None:
-        return None
-
-
-def _install_private_runtime_logging_patch() -> None:
-    """Silence terminal transcripts in service logs; upstream loggers redact by default."""
-
-    for module_name in (
-        "speech_to_speech.STT.parakeet_tdt_handler",
-        "speech_to_speech.TTS.qwen3_tts_handler",
-    ):
-        module = importlib.import_module(module_name)
-        module.console = _SilentContentConsole()
-
-
-def _create_response_enabled(runtime_config: Any) -> bool:
-    audio = getattr(getattr(runtime_config, "session", None), "audio", None)
-    audio_input = getattr(audio, "input", None)
-    turn_detection = getattr(audio_input, "turn_detection", None)
-    if turn_detection is None:
-        return True
-    if isinstance(turn_detection, dict):
-        value = turn_detection.get("create_response")
-    else:
-        value = getattr(turn_detection, "create_response", None)
-    return True if value is None else bool(value)
-
-
-def _install_create_response_patch() -> None:
+def _require_expected_version() -> None:
     installed = version("speech-to-speech")
     if installed != EXPECTED_VERSION:
-        raise RuntimeError(
-            f"Hermes Live expected speech-to-speech {EXPECTED_VERSION}, got {installed}."
-        )
+        raise RuntimeError(f"Hermes Live expected speech-to-speech {EXPECTED_VERSION}, got {installed}.")
 
+
+def _text_to_read(request: Any) -> str:
+    metadata = getattr(request.response, "metadata", None)
+    text = metadata.get("hermes_live_exact_speech") if isinstance(metadata, dict) else None
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARS:
+        raise ValueError("This server only reads the text that Hermes Live sends.")
+    return text
+
+
+def _replace_language_model(tts: str) -> None:
+    """Put a reader where speech-to-speech expects a language model."""
+
+    from speech_to_speech.baseHandler import BaseHandler
+    from speech_to_speech.LLM import language_model
+    from speech_to_speech.pipeline import language_detection
+    from speech_to_speech.pipeline.messages import EndOfResponse, GenerateResponseRequest, LLMResponseChunk
+
+    class TextReader(BaseHandler):
+        def setup(self, cancel_scope: Any = None, speculative_turns: Any = None, **_model: Any) -> None:
+            self.cancel_scope = cancel_scope
+            self.speculative_turns = speculative_turns
+            self.language: str | None = None
+            self.detector = language_detection.build_language_detector(VOICE_LANGUAGES[tts], preload=True)
+
+        def _language_of(self, text: str) -> str | None:
+            # A text too short to tell keeps the language of the one before it.
+            detected = language_detection.detect_language_from_text(
+                text,
+                self.detector,
+                minimum_confidence_gap=language_detection.MIN_ASSISTANT_CONFIDENCE_GAP,
+                allow_short_cjk=True,
+            )
+            self.language = detected or self.language
+            return self.language
+
+        def process(self, request: Any) -> Iterator[Any]:
+            if not isinstance(request, GenerateResponseRequest):
+                return
+            turn = {
+                "turn_id": request.turn_id,
+                "turn_revision": request.turn_revision,
+                "cancel_generation": self.cancel_scope.generation if self.cancel_scope else None,
+                "response_key": request.response_key,
+            }
+            try:
+                text = _text_to_read(request)
+            except ValueError as error:
+                yield EndOfResponse(error=str(error), **turn)
+                return
+            if self.speculative_turns is None or self.speculative_turns.is_latest(
+                request.turn_id, request.turn_revision
+            ):
+                language = self._language_of(text)
+                # The voice starts on the first line while the others wait.
+                for line in filter(str.strip, text.split("\n")):
+                    yield LLMResponseChunk(
+                        text=line,
+                        language_code=language,
+                        runtime_config=request.runtime_config,
+                        response=request.response,
+                        speech_stopped_at_s=request.speech_stopped_at_s,
+                        **turn,
+                    )
+            yield EndOfResponse(**turn)
+
+        def on_session_end(self) -> None:
+            self.language = None
+
+    language_model.LanguageModelHandler = TextReader
+
+
+def _prepare_kokoro() -> None:
+    import mlx.core as mx
+    import numpy as np
+    from mlx_audio.tts.models.kokoro.pipeline import KokoroPipeline
+    from speech_to_speech.TTS.kokoro_handler import KokoroTTSHandler
+
+    load_voice = KokoroPipeline.load_voice
+    process = KokoroTTSHandler._process_mlx
+
+    def load_voice_now(self: Any, *args: Any, **kwargs: Any) -> Any:
+        # MLX loads lazily and on the thread that asked. speech-to-speech loads
+        # voices on its main thread and speaks on another, where that fails.
+        voice = load_voice(self, *args, **kwargs)
+        mx.eval(voice)
+        return voice
+
+    def process_with_pause(self: Any, *args: Any, **kwargs: Any) -> Iterator[Any]:
+        yield from process(self, *args, **kwargs)
+        for _ in range(round(PAUSE_SECONDS * SAMPLE_RATE / self.blocksize)):
+            yield np.zeros(self.blocksize, dtype=np.int16)
+
+    KokoroPipeline.load_voice = load_voice_now
+    KokoroTTSHandler._process_mlx = process_with_pause
+
+
+def _halve_parakeet() -> None:
+    """Load the recognizer in half precision: same text, less time and memory."""
+
+    import mlx.core as mx
+    from mlx_audio.stt.models.parakeet.parakeet import Model
+    from speech_to_speech.STT.parakeet_tdt_handler import ParakeetTDTSTTHandler
+
+    setup = ParakeetTDTSTTHandler._setup_mlx
+    decode = Model.decode
+
+    def setup_half(self: Any, model_name: str) -> None:
+        setup(self, model_name)
+        self.model.set_dtype(mx.bfloat16)
+        mx.eval(self.model.parameters())
+
+    ParakeetTDTSTTHandler._setup_mlx = setup_half
+    Model.decode = lambda self, mel, *args, **kwargs: decode(self, mel.astype(mx.bfloat16), *args, **kwargs)
+
+
+def _keep_models_in_memory_while_talking() -> None:
+    """Stop macOS from swapping the models out during a voice session, and only then."""
+
+    import mlx.core as mx
     from speech_to_speech.api.openai_realtime.service import RealtimeService
 
-    original = RealtimeService._on_transcription_completed
-    if getattr(original, "_hermes_live_create_response_patch", False):
-        return
+    mx.set_cache_limit(MLX_CACHE_BYTES)
+    register = RealtimeService.register
+    unregister = RealtimeService.unregister
 
-    def patched(self: Any, conn_id: str, event: Any) -> Any:
-        state = self._state(conn_id)
-        if _create_response_enabled(state.runtime_config):
-            return original(self, conn_id, event)
+    def register_and_hold(self: Any) -> str:
+        mx.set_wired_limit(mx.get_active_memory() + MLX_CACHE_BYTES)
+        return register(self)
 
-        # The upstream method performs all transcript bookkeeping and emits
-        # the final protocol event. Temporarily withholding only its LLM queue
-        # preserves that behavior while honoring create_response=false. The
-        # handler is synchronous on one pipeline event loop, so no other
-        # connection can observe this bounded substitution.
-        queue = self.text_prompt_queue
-        self.text_prompt_queue = None
-        try:
-            return original(self, conn_id, event)
-        finally:
-            self.text_prompt_queue = queue
+    def unregister_and_release(self: Any, session_id: str) -> None:
+        unregister(self, session_id)
+        mx.set_wired_limit(0)
 
-    patched._hermes_live_create_response_patch = True  # type: ignore[attr-defined]
-    RealtimeService._on_transcription_completed = patched
+    RealtimeService.register = register_and_hold
+    RealtimeService.unregister = unregister_and_release
 
 
-def _install_exact_speech_patch() -> None:
-    from speech_to_speech.LLM.language_model import BaseLanguageModelHandler
-    from speech_to_speech.pipeline.messages import (
-        EndOfResponse,
-        GenerateResponseRequest,
-        LLMResponseChunk,
-    )
+def _keep_speech_out_of_the_logs() -> None:
+    from speech_to_speech.pipeline.console import console
 
-    original = BaseLanguageModelHandler.process
-    if getattr(original, "_hermes_live_exact_speech_patch", False):
-        return
-
-    def patched(self: Any, request: Any) -> Any:
-        if isinstance(request, GenerateResponseRequest):
-            response = request.response
-            metadata = getattr(response, "metadata", None) if response else None
-            purpose = metadata.get("hermes_live_purpose") if isinstance(metadata, dict) else None
-            exact = metadata.get("hermes_live_exact_speech") if isinstance(metadata, dict) else None
-            if purpose in {"conversation_answer", "tool_receipt", "task_notification"}:
-                if (
-                    not isinstance(exact, str)
-                    or not exact.strip()
-                    or len(exact) > 500
-                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in exact)
-                ):
-                    raise RuntimeError("Hermes Live exact speech metadata is invalid.")
-                generation = self.cancel_scope.generation if self.cancel_scope else None
-                if not self._turn_is_latest(request.turn_id, request.turn_revision):
-                    yield EndOfResponse(
-                        turn_id=request.turn_id,
-                        turn_revision=request.turn_revision,
-                        cancel_generation=generation,
-                        response_key=request.response_key,
-                    )
-                    return
-                yield LLMResponseChunk(
-                    text=exact,
-                    runtime_config=request.runtime_config,
-                    response=response,
-                    turn_id=request.turn_id,
-                    turn_revision=request.turn_revision,
-                    speech_stopped_at_s=request.speech_stopped_at_s,
-                    cancel_generation=generation,
-                    response_key=request.response_key,
-                )
-                yield EndOfResponse(
-                    turn_id=request.turn_id,
-                    turn_revision=request.turn_revision,
-                    cancel_generation=generation,
-                    response_key=request.response_key,
-                )
-                return
-        yield from original(self, request)
-
-    patched._hermes_live_exact_speech_patch = True  # type: ignore[attr-defined]
-    BaseLanguageModelHandler.process = patched
+    console.quiet = True
 
 
 def main() -> None:
-    _install_create_response_patch()
-    _install_exact_speech_patch()
-    _install_private_runtime_logging_patch()
+    _require_expected_version()
+    tts = sys.argv[sys.argv.index("--tts") + 1]
+    _replace_language_model(tts)
+    if tts == "kokoro":
+        _prepare_kokoro()
+    _halve_parakeet()
+    _keep_models_in_memory_while_talking()
+    _keep_speech_out_of_the_logs()
     from speech_to_speech.cli import main as upstream_main
 
     upstream_main()

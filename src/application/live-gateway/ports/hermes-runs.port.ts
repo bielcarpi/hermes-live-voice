@@ -157,6 +157,14 @@ export interface ApprovalResult {
   resolved?: number;
 }
 
+export interface HermesSessionChatOptions {
+  signal?: AbortSignal;
+  sessionKey?: string;
+  instructions?: string;
+  /** Receives the answer while Hermes writes it. Aborting the signal then stops the turn in Hermes. */
+  onText?: (text: string) => void;
+}
+
 export interface HermesRunsPort {
   readonly baseUrl?: string;
 
@@ -171,7 +179,7 @@ export interface HermesRunsPort {
   chatSession?(
     sessionId: string,
     message: string,
-    options?: { signal?: AbortSignal; sessionKey?: string; instructions?: string },
+    options?: HermesSessionChatOptions,
   ): Promise<HermesSessionChatResult>;
   /** Keeps a task's worker session out of Hermes chat lists. Best effort: older Hermes may refuse. */
   hideSession?(sessionId: string, signal?: AbortSignal): Promise<void>;

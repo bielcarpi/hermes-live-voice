@@ -32,7 +32,7 @@ import {
   type LiveModelAdapter,
   type LiveModelSession,
 } from "./ports/realtime-model.port.js";
-import { buildSystemInstruction } from "./system-instruction.js";
+import { buildSystemInstruction, SPOKEN_ANSWER_INSTRUCTIONS } from "./system-instruction.js";
 import {
   isTaskNotificationState,
   projectSupersededTaskNotification,
@@ -75,6 +75,7 @@ interface ProviderToolCallRecord {
   fingerprint: string;
   state: "pending" | "done";
   cancelled: boolean;
+  abort: AbortController;
   responseDelivery: "not_started" | "sending" | "sent";
   response?: Record<string, unknown>;
   responseBytes?: number;
@@ -642,7 +643,7 @@ export class LiveGatewaySession {
     return tools;
   }
 
-  private executeToolCall(call: LiveToolCall): Promise<Record<string, unknown>> {
+  private executeToolCall(call: LiveToolCall, cancelled: AbortSignal): Promise<Record<string, unknown>> {
     if (!this.ownerId || !this.sessionKey) throw new Error("session.start has not completed.");
     switch (call.name) {
       case "continue_hermes_conversation": {
@@ -659,9 +660,22 @@ export class LiveGatewaySession {
         if (!chatSession) {
           return Promise.resolve({ ok: false, error: "This Hermes installation cannot continue saved conversations." });
         }
+        const live = this.liveSession;
+        const speech = live?.speakToolText
+          ? {
+              // Hermes stops this turn when the voice model drops the call, so
+              // the next question does not wait behind an answer nobody hears.
+              signal: AbortSignal.any([this.abort.signal, cancelled]),
+              instructions: SPOKEN_ANSWER_INSTRUCTIONS,
+              onText: (text: string) => {
+                if (!cancelled.aborted && !this.closing) live.speakToolText!(call, text);
+              },
+            }
+          : { signal: this.abort.signal };
         return this.serializeConversationOperation(async () => {
+          speech.signal.throwIfAborted();
           const result = await chatSession.call(this.deps.hermes, this.conversation.sessionId!, message, {
-            signal: this.abort.signal,
+            ...speech,
             sessionKey: this.sessionKey!,
           });
           this.conversation = {
@@ -875,6 +889,7 @@ export class LiveGatewaySession {
       fingerprint,
       state: "pending",
       cancelled: false,
+      abort: new AbortController(),
       responseDelivery: "not_started",
     };
     this.providerToolCalls.set(id, record);
@@ -884,7 +899,7 @@ export class LiveGatewaySession {
         if (record.cancelled) return;
         let response: Record<string, unknown>;
         try {
-          response = await this.executeToolCall(call);
+          response = await this.executeToolCall(call, record.abort.signal);
         } catch (error) {
           const publicMessage = error instanceof PublicTaskOperationError
             ? error.message
@@ -938,6 +953,7 @@ export class LiveGatewaySession {
         return;
       }
       record.cancelled = true;
+      record.abort.abort();
       if (record.responseBytes) {
         this.cachedProviderToolResponseBytes = Math.max(0, this.cachedProviderToolResponseBytes - record.responseBytes);
       }
@@ -1092,6 +1108,11 @@ export class LiveGatewaySession {
       // this event. Keep completion speech gated during the protocol gap before
       // the provider emits response.created.
       this.providerTurnResponseExpected = true;
+      return;
+    }
+    if (event.type === "input_speech_dismissed") {
+      this.providerTurnResponseExpected = false;
+      this.scheduleNotificationFlush();
       return;
     }
     if (event.status === "started") {
