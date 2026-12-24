@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import sys
 from importlib.metadata import version
-from typing import Any, Iterator
+from threading import Thread
+from typing import Any, Callable, Iterator
 
 
 EXPECTED_VERSION = "1.1.0"
@@ -22,6 +23,9 @@ PAUSE_SECONDS = 0.15
 SAMPLE_RATE = 16_000
 # MLX keeps freed memory for reuse and sets no limit of its own.
 MLX_CACHE_BYTES = 512 * 1024 * 1024
+# One model uses the GPU at a time. speech-to-speech gives the recognizer five
+# seconds to get its turn and then drops what the user said.
+RECOGNIZER_WAIT_SECONDS = 60.0
 
 
 def _require_expected_version() -> None:
@@ -125,7 +129,7 @@ def _prepare_kokoro() -> None:
     KokoroTTSHandler._process_mlx = process_with_pause
 
 
-def _halve_parakeet() -> None:
+def _prepare_parakeet() -> None:
     """Load the recognizer in half precision: same text, less time and memory."""
 
     import mlx.core as mx
@@ -134,35 +138,70 @@ def _halve_parakeet() -> None:
 
     setup = ParakeetTDTSTTHandler._setup_mlx
     decode = Model.decode
+    take_turn = ParakeetTDTSTTHandler._compute_lock_context
 
     def setup_half(self: Any, model_name: str) -> None:
         setup(self, model_name)
         self.model.set_dtype(mx.bfloat16)
         mx.eval(self.model.parameters())
 
+    def wait_longer(self: Any, handler_name: str, timeout: float, **options: Any) -> Any:
+        is_final = handler_name == "ParakeetSTT-Final"
+        return take_turn(self, handler_name, RECOGNIZER_WAIT_SECONDS if is_final else timeout, **options)
+
     ParakeetTDTSTTHandler._setup_mlx = setup_half
+    ParakeetTDTSTTHandler._compute_lock_context = wait_longer
     Model.decode = lambda self, mel, *args, **kwargs: decode(self, mel.astype(mx.bfloat16), *args, **kwargs)
 
 
-def _keep_models_in_memory_while_talking() -> None:
-    """Stop macOS from swapping the models out during a voice session, and only then."""
+def _keep_models_ready_while_talking(tts: str) -> None:
+    """macOS moves an idle server's models out of memory. Get them back when a
+    voice session opens, before anyone speaks, and hold them until it closes."""
 
     import mlx.core as mx
     from speech_to_speech.api.openai_realtime.service import RealtimeService
+    from speech_to_speech.STT.parakeet_tdt_handler import ParakeetTDTSTTHandler
+    from speech_to_speech.utils.mlx_lock import MLXLockContext
 
+    if tts == "kokoro":
+        from speech_to_speech.TTS.kokoro_handler import KokoroTTSHandler as VoiceHandler
+    else:
+        from speech_to_speech.TTS.qwen3_tts_handler import Qwen3TTSHandler as VoiceHandler
+
+    warmups: list[Callable[[], None]] = []
+
+    def remember(handler: Any) -> None:
+        warmup = handler.warmup
+
+        def warmup_and_remember(self: Any) -> None:
+            warmup(self)
+            warmups.append(lambda: warmup(self))
+
+        handler.warmup = warmup_and_remember
+
+    def wake() -> None:
+        for warmup in warmups:
+            with MLXLockContext(handler_name="WakeUp", timeout=RECOGNIZER_WAIT_SECONDS) as acquired:
+                if acquired:
+                    warmup()
+
+    remember(ParakeetTDTSTTHandler)
+    remember(VoiceHandler)
     mx.set_cache_limit(MLX_CACHE_BYTES)
     register = RealtimeService.register
     unregister = RealtimeService.unregister
 
-    def register_and_hold(self: Any) -> str:
+    def register_and_wake(self: Any) -> str:
         mx.set_wired_limit(mx.get_active_memory() + MLX_CACHE_BYTES)
-        return register(self)
+        session_id = register(self)
+        Thread(target=wake, name="wake-models", daemon=True).start()
+        return session_id
 
     def unregister_and_release(self: Any, session_id: str) -> None:
         unregister(self, session_id)
         mx.set_wired_limit(0)
 
-    RealtimeService.register = register_and_hold
+    RealtimeService.register = register_and_wake
     RealtimeService.unregister = unregister_and_release
 
 
@@ -178,8 +217,8 @@ def main() -> None:
     _replace_language_model(tts)
     if tts == "kokoro":
         _prepare_kokoro()
-    _halve_parakeet()
-    _keep_models_in_memory_while_talking()
+    _prepare_parakeet()
+    _keep_models_ready_while_talking(tts)
     _keep_speech_out_of_the_logs()
     from speech_to_speech.cli import main as upstream_main
 
