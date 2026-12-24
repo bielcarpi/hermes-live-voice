@@ -5,6 +5,7 @@ import type {
   ApprovalResult,
   CreateHermesSessionOptions,
   HermesCapabilities,
+  HermesLostRun,
   HermesRequestOptions,
   HermesRunSnapshot,
   HermesRunSnapshotBase,
@@ -46,6 +47,8 @@ const HERMES_RUN_STATUSES = new Set<HermesRunStatus>([
   "completed",
   "failed",
   "cancelled",
+  "interrupted",
+  "unknown",
 ]);
 
 interface HermesModelSelection {
@@ -388,6 +391,19 @@ export class HermesClient implements HermesRunsPort {
     return { run_id: runId, status: "stopping" };
   }
 
+  async acknowledgeLostRun(runId: string, lost: HermesLostRun, options: HermesRequestOptions = {}): Promise<void> {
+    requireHermesRunId(runId);
+    await this.requestJson<unknown>(`/v1/runs/${encodeURIComponent(runId)}/resolve-unknown`, {
+      method: "POST",
+      body: JSON.stringify({
+        admission_id: lost.admissionId,
+        execution_generation: lost.executionGeneration,
+      }),
+      headers: this.sessionHeaders(options.sessionKey),
+      ...signalInit(options.signal),
+    });
+  }
+
   async submitApproval(
     runId: string,
     choice: ApprovalChoice,
@@ -622,8 +638,15 @@ function parseHermesRunSnapshot(value: unknown, expectedRunId: string): HermesRu
     // on the Hermes side and expose a stable generic boundary value here.
     return { ...snapshot, status, error: "Hermes run failed." };
   }
-  if (status === "cancelled") {
-    return { ...snapshot, status };
+  if (status === "unknown") {
+    return {
+      ...snapshot,
+      status,
+      ...(isBoundedHermesIdentifier(value.admission_id) ? { admission_id: value.admission_id } : {}),
+      ...(Number.isSafeInteger(value.execution_generation)
+        ? { execution_generation: value.execution_generation as number }
+        : {}),
+    };
   }
   return { ...snapshot, status };
 }
@@ -874,6 +897,7 @@ function publicHermesRequestPath(path: string): string {
   if (/^\/v1\/runs\/[^/]+\/events$/u.test(path)) return "/v1/runs/{run_id}/events";
   if (/^\/v1\/runs\/[^/]+\/stop$/u.test(path)) return "/v1/runs/{run_id}/stop";
   if (/^\/v1\/runs\/[^/]+\/approval$/u.test(path)) return "/v1/runs/{run_id}/approval";
+  if (/^\/v1\/runs\/[^/]+\/resolve-unknown$/u.test(path)) return "/v1/runs/{run_id}/resolve-unknown";
   if (/^\/v1\/runs\/[^/]+$/u.test(path)) return "/v1/runs/{run_id}";
   return "/unknown";
 }

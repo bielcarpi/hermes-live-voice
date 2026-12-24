@@ -6,6 +6,8 @@ export const MAX_TASK_TITLE_CHARS = 256;
 export const MAX_TASK_INPUT_CHARS = 100_000;
 export const MAX_TASK_OUTPUT_CHARS = 200_000;
 export const MAX_TASK_ERROR_CHARS = 4_000;
+export const TASK_INTERRUPTED_ERROR =
+  "Hermes restarted before this task finished. Check what it already did before you run it again.";
 export const MAX_TASK_EVENT_SUMMARY_CHARS = 2_000;
 export const MAX_TASK_EVENTS = 128;
 export const MAX_TASK_RESOURCE_KEYS = 16;

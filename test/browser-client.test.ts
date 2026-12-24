@@ -197,7 +197,7 @@ describe("HermesLiveClient", () => {
       occurredAt: 200,
       error: {
         code: "task_state_unknown",
-        message: "Hermes Live cannot prove this task's outcome.",
+        message: "Hermes lost track of this task. Check whether it finished before you run it again.",
         recoverable: false,
       },
     });

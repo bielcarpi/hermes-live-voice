@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   ApprovalResult,
   HermesCapabilities,
+  HermesLostRun,
   HermesRequestOptions,
   HermesRunSnapshot,
   HermesRunsPort,
@@ -24,6 +25,7 @@ import {
 import type { ApprovalChoice } from "../src/domain/protocol/client-protocol.js";
 import type { HermesRunEvent } from "../src/domain/protocol/server-protocol.js";
 import {
+  TASK_INTERRUPTED_ERROR,
   acknowledgeTaskNotification,
   containIndeterminateTask,
   createTaskRecord,
@@ -997,6 +999,59 @@ describe("TaskSupervisor", () => {
     await restarted.close();
   });
 
+  it.each([
+    ["interrupted", { status: "interrupted" as const }, []],
+    [
+      "unknown",
+      { status: "unknown" as const, admission_id: "adm_1", execution_generation: 2 },
+      [{ admissionId: "adm_1", executionGeneration: 2 }],
+    ],
+  ])("closes a task Hermes reports as %s after a restart and runs the next one", async (_status, fields, acknowledged) => {
+    const scheduler = new ManualScheduler();
+    const store = new MemoryTaskStore();
+    const hermes = new HermesHarness();
+    const supervisor = new TaskSupervisor({
+      store, hermes, scheduler, now: () => scheduler.now, pollIntervalMs: 100, maxConcurrent: 1,
+    });
+    await supervisor.initialize();
+    supervisor.registerOwner("alice", "session-a");
+    const lost = await supervisor.submit({ ownerIdentity: "alice", sessionKey: "session-a", input: "Lost" });
+    const next = await supervisor.submit({ ownerIdentity: "alice", sessionKey: "session-a", input: "Next" });
+    await waitFor(async () => (await store.load(lost.taskId))?.status === "running");
+    const runId = (await store.load(lost.taskId))!.runId!;
+
+    hermes.setSnapshot(runId, { object: "hermes.run", run_id: runId, ...fields });
+    scheduler.advanceBy(100);
+
+    await waitFor(async () => (await store.load(next.taskId))?.status === "running");
+    await expect(store.load(lost.taskId)).resolves.toMatchObject({
+      status: "failed",
+      error: TASK_INTERRUPTED_ERROR,
+      notification: { unread: true },
+    });
+    expect(hermes.lostRunCalls).toEqual(acknowledged.map((identity) => ({ runId, lost: identity })));
+    await supervisor.close();
+  });
+
+  it("treats a lost run as cancelled when the user had already asked to stop it", async () => {
+    const scheduler = new ManualScheduler();
+    const store = new MemoryTaskStore();
+    const hermes = new HermesHarness();
+    const supervisor = new TaskSupervisor({ store, hermes, scheduler, now: () => scheduler.now, pollIntervalMs: 100 });
+    await supervisor.initialize();
+    const ownerId = supervisor.registerOwner("alice", "session-a");
+    const task = await supervisor.submit({ ownerIdentity: "alice", sessionKey: "session-a", input: "Stop me" });
+    await waitFor(async () => (await store.load(task.taskId))?.status === "running");
+    const runId = (await store.load(task.taskId))!.runId!;
+    await supervisor.stop(ownerId, task.taskId);
+
+    hermes.setSnapshot(runId, { object: "hermes.run", run_id: runId, status: "interrupted" });
+    scheduler.advanceBy(100);
+
+    await waitFor(async () => (await store.load(task.taskId))?.status === "cancelled");
+    await supervisor.close();
+  });
+
   it("denies every v0.5 approval fail-closed, including events carrying an id, without retaining raw payloads", async () => {
     const store = new MemoryTaskStore();
     const hermes = new HermesHarness();
@@ -1410,6 +1465,7 @@ class HermesHarness implements HermesRunsPort {
   readonly getCalls: string[] = [];
   readonly stopCalls: string[] = [];
   readonly streamCalls: string[] = [];
+  readonly lostRunCalls: Array<{ runId: string; lost: HermesLostRun }> = [];
   readonly approvalCalls: Array<{
     runId: string;
     choice: ApprovalChoice;
@@ -1471,6 +1527,10 @@ class HermesHarness implements HermesRunsPort {
       : { run_id: runId, status: "stopping" as const };
     this.setSnapshot(runId, { object: "hermes.run", run_id: runId, status: "stopping" });
     return result;
+  }
+
+  async acknowledgeLostRun(runId: string, lost: HermesLostRun): Promise<void> {
+    this.lostRunCalls.push({ runId, lost });
   }
 
   async submitApproval(

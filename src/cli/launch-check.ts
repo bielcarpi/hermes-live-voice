@@ -220,7 +220,7 @@ async function checkHermesWorker(
       signal: controller.signal,
       sessionKey,
     })) {
-      if (["run.completed", "run.failed", "run.cancelled"].includes(event.event ?? "")) break;
+      if (["run.completed", "run.failed", "run.cancelled", "run.interrupted"].includes(event.event ?? "")) break;
     }
 
     const snapshot = await hermes.getRun(started.runId, {

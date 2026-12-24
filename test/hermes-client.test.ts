@@ -199,6 +199,12 @@ describe("HermesClient", () => {
     ],
     ["failed", { status: "failed", error: "Provider request failed." }, { status: "failed", error: "Hermes run failed." }],
     ["cancelled", { status: "cancelled" }, { status: "cancelled" }],
+    ["interrupted", { status: "interrupted" }, { status: "interrupted" }],
+    [
+      "lost",
+      { status: "unknown", admission_id: "adm_1", execution_generation: 3 },
+      { status: "unknown", admission_id: "adm_1", execution_generation: 3 },
+    ],
   ])("validates and normalizes a %s run snapshot", async (_label, statusFields, expectedStatusFields) => {
     const body = {
       object: "hermes.run",
@@ -314,6 +320,18 @@ describe("HermesClient", () => {
     const client = hermesClient();
 
     await expect(client.getRun("run_123")).rejects.toThrow("Hermes returned an invalid run snapshot");
+  });
+
+  it("acknowledges a lost run with the exact identity Hermes reported", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ object: "hermes.run", run_id: "run_123", status: "unknown" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await hermesClient().acknowledgeLostRun("run_123", { admissionId: "adm_1", executionGeneration: 3 });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toMatch(/\/v1\/runs\/run_123\/resolve-unknown$/u);
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ admission_id: "adm_1", execution_generation: 3 });
   });
 
   it("retains a bounded completion prefix and marks oversized upstream output", async () => {

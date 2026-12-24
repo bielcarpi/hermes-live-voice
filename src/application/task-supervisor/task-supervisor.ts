@@ -7,12 +7,14 @@ import type {
 } from "../live-gateway/ports/task-supervisor.port.js";
 import type {
   HermesRunSnapshot,
+  HermesRunUnknownSnapshot,
   HermesRunsPort,
 } from "../live-gateway/ports/hermes-runs.port.js";
 import type { TaskStorePort } from "./ports/task-store.port.js";
 import {
   MAX_TASK_OUTPUT_CHARS,
   MAX_TASK_INPUT_CHARS,
+  TASK_INTERRUPTED_ERROR,
   TaskIdSchema,
   TaskOwnerIdSchema,
   TaskStatusSchema,
@@ -875,6 +877,9 @@ export class TaskSupervisor implements TaskSupervisorPort {
       case "run.cancelled":
         await this.applySnapshot(taskId, { object: "hermes.run", run_id: runId, status: "cancelled" });
         return;
+      case "run.interrupted":
+        await this.applySnapshot(taskId, { object: "hermes.run", run_id: runId, status: "interrupted" });
+        return;
       case "approval.request":
         await this.handleApprovalRequest(taskId, runId);
         return;
@@ -1017,7 +1022,42 @@ export class TaskSupervisor implements TaskSupervisorPort {
         this.scheduleDrain();
         return cancelled;
       }
+      case "interrupted":
+        return this.closeInterruptedTask(taskId);
+      case "unknown":
+        await this.acknowledgeLostRun(taskId, snapshot);
+        return this.closeInterruptedTask(taskId);
     }
+  }
+
+  /** Until the loss is acknowledged, Hermes holds back later work in the same session. */
+  private async acknowledgeLostRun(taskId: string, snapshot: HermesRunUnknownSnapshot): Promise<void> {
+    if (
+      !this.hermes.acknowledgeLostRun
+      || snapshot.admission_id === undefined
+      || snapshot.execution_generation === undefined
+    ) return;
+    const { ownerId } = await this.requireTask(taskId);
+    await this.hermes.acknowledgeLostRun(snapshot.run_id, {
+      admissionId: snapshot.admission_id,
+      executionGeneration: snapshot.execution_generation,
+    }, {
+      signal: this.abortController.signal,
+      sessionKey: this.ownerSessionKeys.get(ownerId),
+    });
+  }
+
+  private async closeInterruptedTask(taskId: string): Promise<TaskRecord> {
+    const { stopRequestedAt } = await this.requireTask(taskId);
+    const closed = stopRequestedAt === undefined
+      ? await this.moveToStatus(taskId, "failed", {
+        error: TASK_INTERRUPTED_ERROR,
+        summary: "Hermes restarted before the task finished.",
+      })
+      : await this.moveToStatus(taskId, "cancelled", { summary: "Task cancelled." });
+    this.confirmedStopRequests.delete(taskId);
+    this.scheduleDrain();
+    return closed;
   }
 
   private async moveToStatus(

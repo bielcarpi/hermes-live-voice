@@ -1,4 +1,4 @@
-import type { TaskEvent, TaskRecord, TaskStatus } from "../../domain/tasks/index.js";
+import { TASK_INTERRUPTED_ERROR, type TaskEvent, type TaskRecord, type TaskStatus } from "../../domain/tasks/index.js";
 import type {
   PublicTaskError,
   PublicTaskSnapshot,
@@ -227,10 +227,13 @@ function publicTaskError(record: TaskRecord): PublicTaskError {
     return {
       code: "task_state_unknown",
       message: record.operatorContainedAt === undefined
-        ? "Hermes Live cannot prove this task's outcome."
+        ? "Hermes lost track of this task. Check whether it finished before you run it again."
         : "The outcome is still unknown. An operator confirmed the task was contained and unblocked new work.",
       recoverable: false,
     };
+  }
+  if (record.error === TASK_INTERRUPTED_ERROR) {
+    return { code: "task_interrupted", message: TASK_INTERRUPTED_ERROR, recoverable: false };
   }
   return {
     code: "task_failed",
@@ -303,10 +306,12 @@ function notificationMessage(record: TaskRecord, kind: TaskNotification["kind"])
     case "completed":
       return `“${title}” completed.`;
     case "failed":
-      return `“${title}” failed.`;
+      return record.error === TASK_INTERRUPTED_ERROR
+        ? `“${title}” didn't finish because Hermes restarted.`
+        : `“${title}” failed.`;
     case "cancelled":
       return `“${title}” was cancelled.`;
     case "unknown":
-      return `The outcome of “${title}” cannot be proven.`;
+      return `Hermes lost track of “${title}”. Check whether it finished.`;
   }
 }

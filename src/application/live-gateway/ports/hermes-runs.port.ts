@@ -73,7 +73,9 @@ export type HermesRunStatus =
   | "stopping"
   | "completed"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "interrupted"
+  | "unknown";
 
 export interface HermesRunUsage {
   input_tokens: number;
@@ -112,11 +114,33 @@ export interface HermesRunCancelledSnapshot extends HermesRunSnapshotBase {
   status: "cancelled";
 }
 
+/** Hermes shut down or restarted before the run finished. */
+export interface HermesRunInterruptedSnapshot extends HermesRunSnapshotBase {
+  status: "interrupted";
+}
+
+/**
+ * Hermes restarted in the middle of the run and lost it. Hermes holds back
+ * later work in the same session until the loss is acknowledged with these ids.
+ */
+export interface HermesRunUnknownSnapshot extends HermesRunSnapshotBase {
+  status: "unknown";
+  admission_id?: string;
+  execution_generation?: number;
+}
+
+export interface HermesLostRun {
+  admissionId: string;
+  executionGeneration: number;
+}
+
 export type HermesRunSnapshot =
   | HermesRunActiveSnapshot
   | HermesRunCompletedSnapshot
   | HermesRunFailedSnapshot
-  | HermesRunCancelledSnapshot;
+  | HermesRunCancelledSnapshot
+  | HermesRunInterruptedSnapshot
+  | HermesRunUnknownSnapshot;
 
 export interface HermesRequestOptions {
   signal?: AbortSignal;
@@ -154,6 +178,8 @@ export interface HermesRunsPort {
   startRun(params: StartRunParams, signal?: AbortSignal): Promise<StartRunResult>;
   getRun(runId: string, options?: AbortSignal | HermesRequestOptions): Promise<HermesRunSnapshot>;
   stopRun(runId: string, options?: AbortSignal | HermesRequestOptions): Promise<{ run_id: string; status: "stopping" }>;
+  /** Tells Hermes that a run it lost in a restart will not finish. */
+  acknowledgeLostRun?(runId: string, lost: HermesLostRun, options?: HermesRequestOptions): Promise<void>;
   submitApproval(
     runId: string,
     choice: ApprovalChoice,
