@@ -17,7 +17,6 @@ import type {
   HermesRunsPort,
   HermesSessionChatOptions,
   HermesSessionChatResult,
-  HermesSessionHistory,
   HermesSessionSummary,
   StartRunParams,
   StartRunResult,
@@ -162,7 +161,7 @@ describe("live gateway WebSocket", () => {
       preview: "Continue the release",
       lastActive: 1_784_131_300_000,
     });
-    hermes.historyBehavior = async () => ({ sessionId: "session_tip", messages: [] });
+    hermes.currentSessionId = "session_tip";
     hermes.chatBehavior = async (sessionId, message) => ({
       sessionId,
       content: `Hermes answered: ${message}`,
@@ -209,7 +208,6 @@ describe("live gateway WebSocket", () => {
   it("passes a saved chat's answer to the voice while Hermes writes it, and stops when the voice drops it", async () => {
     const hermes = new HermesHarness();
     hermes.sessions.set("session_chat", { id: "session_chat", title: "Release planning" });
-    hermes.historyBehavior = async () => ({ sessionId: "session_chat", messages: [] });
     const signals: Array<AbortSignal | undefined> = [];
     hermes.chatBehavior = async (sessionId, message, options) => {
       signals.push(options?.signal);
@@ -1292,6 +1290,18 @@ describe("live gateway WebSocket", () => {
 });
 
 describe("realtime provider lifecycle boundaries", () => {
+  it.each([
+    [404, "This chat is no longer in Hermes."],
+    [401, "Hermes refused the gateway's key."],
+  ])("says what to do when Hermes answers %i", async (status, message) => {
+    const hermes = new HermesHarness();
+    hermes.assertError = Object.assign(new Error("failed"), { name: "HermesRequestError", status });
+    const server = await startTestServer({ config: testConfig(), hermes, provider: new RecordingLiveAdapter() });
+    const client = await connectClient(server.url);
+    send(client.socket, { type: "session.start", id: "start", protocolVersion: 3 });
+    expect((await client.messages.wait("session.error")).message).toContain(message);
+  });
+
   it("sanitizes Hermes and realtime startup failures with request correlation", async () => {
     const hermesFailure = new HermesHarness();
     hermesFailure.assertError = Object.assign(new Error("HERMES_STARTUP_SECRET"), {
@@ -1311,7 +1321,7 @@ describe("realtime provider lifecycle boundaries", () => {
     send(first.socket, { type: "session.start", id: "hermes_start_fail", protocolVersion: 3 });
     const hermesError = await first.messages.wait("session.error");
     expect(hermesError).toMatchObject({ code: "session_start_failed", requestId: "hermes_start_fail", recoverable: true });
-    expect(hermesError.message).toContain("Hermes Agent is not ready");
+    expect(hermesError.message).toContain("Check that Hermes is running");
     expect(JSON.stringify(hermesError)).not.toContain("HERMES_STARTUP_SECRET");
     expect(hermesLogger.warn).toHaveBeenCalledWith("live session startup failed", expect.objectContaining({
       phase: "hermes",
@@ -1330,7 +1340,7 @@ describe("realtime provider lifecycle boundaries", () => {
     send(second.socket, { type: "session.start", id: "provider_start_fail", protocolVersion: 3 });
     const providerError = await second.messages.wait("session.error");
     expect(providerError).toMatchObject({ code: "session_start_failed", requestId: "provider_start_fail", recoverable: true });
-    expect(providerError.message).toContain("failed to start");
+    expect(providerError.message).toContain("The voice service didn't start");
     expect(JSON.stringify(providerError)).not.toContain("REALTIME_STARTUP_SECRET");
   });
 
@@ -2676,7 +2686,7 @@ class HermesHarness implements HermesRunsPort {
   assertError?: Error;
   startBehavior?: (params: StartRunParams, signal?: AbortSignal) => Promise<StartRunResult>;
   stopBehavior?: (runId: string) => Promise<{ run_id: string; status: "stopping" }>;
-  historyBehavior?: (sessionId: string) => Promise<HermesSessionHistory>;
+  currentSessionId?: string;
   chatBehavior?: (
     sessionId: string,
     message: string,
@@ -2721,9 +2731,9 @@ class HermesHarness implements HermesRunsPort {
     return structuredClone(session);
   }
 
-  async getSessionHistory(sessionId: string): Promise<HermesSessionHistory> {
+  async getCurrentSessionId(sessionId: string): Promise<string> {
     this.historyCalls.push(sessionId);
-    return this.historyBehavior?.(sessionId) ?? { sessionId, messages: [] };
+    return this.currentSessionId ?? sessionId;
   }
 
   async chatSession(

@@ -384,12 +384,14 @@ export class LiveGatewaySession {
           sessionId: this.id,
           phase: startupPhase,
           ...startupFailureLogDetail(error),
+          // A provider error can carry a key in its URL. A Hermes one can't.
+          ...(startupPhase === "hermes" ? { reason: boundedText(errorToMessage(error), 300) } : {}),
         });
         this.fail(
           "session_start_failed",
           new Error(
             startupPhase === "hermes"
-              ? "Hermes Agent is not ready for background tasks. Check the authenticated /ready endpoint and gateway logs."
+              ? publicHermesStartupError(error)
               : publicRealtimeStartupError(error, this.deps.config.server.providerReadyTimeoutMs),
           ),
           true,
@@ -601,8 +603,8 @@ export class LiveGatewaySession {
     const assertSessionsSupported = this.deps.hermes.assertSessionsSupported;
     const createSession = this.deps.hermes.createSession;
     const getSession = this.deps.hermes.getSession;
-    const getSessionHistory = this.deps.hermes.getSessionHistory;
-    if (!assertSessionsSupported || !createSession || !getSession || !getSessionHistory) {
+    const getCurrentSessionId = this.deps.hermes.getCurrentSessionId;
+    if (!assertSessionsSupported || !createSession || !getSession || !getCurrentSessionId) {
       throw new Error("Hermes session continuity is unavailable in this installation.");
     }
     await assertSessionsSupported.call(this.deps.hermes, this.abort.signal);
@@ -615,8 +617,8 @@ export class LiveGatewaySession {
       return publicConversation("new", session);
     }
 
-    const history = await getSessionHistory.call(this.deps.hermes, selection.sessionId!, this.abort.signal);
-    const session = await getSession.call(this.deps.hermes, history.sessionId, this.abort.signal);
+    const sessionId = await getCurrentSessionId.call(this.deps.hermes, selection.sessionId!, this.abort.signal);
+    const session = await getSession.call(this.deps.hermes, sessionId, this.abort.signal);
     return publicConversation("resume", session);
   }
 
@@ -1838,6 +1840,13 @@ function publicHermesCapabilities(
   };
 }
 
+function publicHermesStartupError(error: unknown): string {
+  const status = startupFailureLogDetail(error).hermesStatus;
+  if (status === 404) return "This chat is no longer in Hermes. Open another one and try again.";
+  if (status === 401 || status === 403) return "Hermes refused the gateway's key. Run `hermes-live setup` again.";
+  return "Voice can't start because Hermes didn't answer as expected. Check that Hermes is running, then run `hermes-live doctor`.";
+}
+
 function publicRealtimeStartupError(error: unknown, readyTimeoutMs: number): string {
   const message = errorToMessage(error);
   if (
@@ -1847,7 +1856,7 @@ function publicRealtimeStartupError(error: unknown, readyTimeoutMs: number): str
   ) {
     return boundedText(message, 500);
   }
-  return `Realtime provider session failed to start within ${readyTimeoutMs}ms. Check the gateway logs.`;
+  return `The voice service didn't start within ${Math.round(readyTimeoutMs / 1_000)} seconds. Run \`hermes-live doctor\` to see why.`;
 }
 
 function providerCloseLogDetail(value: unknown): Record<string, unknown> {

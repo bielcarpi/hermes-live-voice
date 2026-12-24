@@ -520,8 +520,8 @@ describe("HermesClient", () => {
         object: "list",
         session_id: "api_123_tip",
         data: [
-          { role: "user", content: "Earlier question", private: "ignored" },
-          { role: "assistant", content: "Earlier answer" },
+          // Hermes adds rows of its own to a chat, such as this one after the first answer.
+          { role: "session_meta", content: null },
         ],
       }));
     vi.stubGlobal("fetch", fetchMock);
@@ -532,13 +532,7 @@ describe("HermesClient", () => {
       source: "api_server",
       title: "Voice session",
     });
-    await expect(client.getSessionHistory("api_123")).resolves.toEqual({
-      sessionId: "api_123_tip",
-      messages: [
-        { role: "user", content: "Earlier question" },
-        { role: "assistant", content: "Earlier answer" },
-      ],
-    });
+    await expect(client.getCurrentSessionId("api_123")).resolves.toBe("api_123_tip");
   });
 
   it("continues a persisted Hermes session using the session chat endpoint", async () => {

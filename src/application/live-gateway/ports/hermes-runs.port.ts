@@ -37,17 +37,6 @@ export interface HermesSessionSummary {
   parentSessionId?: string;
 }
 
-export interface HermesSessionMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string;
-}
-
-export interface HermesSessionHistory {
-  /** Hermes resolves compression lineage and returns the current writable tip. */
-  sessionId: string;
-  messages: HermesSessionMessage[];
-}
-
 export interface ListHermesSessionsOptions {
   limit?: number;
   offset?: number;
@@ -175,7 +164,8 @@ export interface HermesRunsPort {
   listSessions?(options?: ListHermesSessionsOptions): Promise<HermesSessionSummary[]>;
   createSession?(options?: CreateHermesSessionOptions): Promise<HermesSessionSummary>;
   getSession?(sessionId: string, signal?: AbortSignal): Promise<HermesSessionSummary>;
-  getSessionHistory?(sessionId: string, signal?: AbortSignal): Promise<HermesSessionHistory>;
+  /** Hermes moves a long chat to a new session when it compacts it. This returns the one to write to. */
+  getCurrentSessionId?(sessionId: string, signal?: AbortSignal): Promise<string>;
   chatSession?(
     sessionId: string,
     message: string,

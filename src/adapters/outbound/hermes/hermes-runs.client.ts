@@ -14,8 +14,6 @@ import type {
   HermesRunsPort,
   HermesSessionChatOptions,
   HermesSessionChatResult,
-  HermesSessionHistory,
-  HermesSessionMessage,
   HermesSessionSummary,
   ListHermesSessionsOptions,
   StartRunParams,
@@ -38,7 +36,6 @@ const MAX_HERMES_RETRY_AFTER_SECONDS = 86_400;
 const MAX_HERMES_RUN_METADATA_CHARS = 512;
 const MAX_HERMES_SESSION_TITLE_CHARS = 100;
 const MAX_HERMES_SESSION_TEXT_CHARS = 20_000;
-const MAX_HERMES_SESSION_MESSAGES = 10_000;
 const MAX_HERMES_PROVIDER_ID_CHARS = 80;
 const HERMES_RUN_STATUSES = new Set<HermesRunStatus>([
   "queued",
@@ -195,27 +192,16 @@ export class HermesClient implements HermesRunsPort {
     });
   }
 
-  async getSessionHistory(sessionId: string, signal?: AbortSignal): Promise<HermesSessionHistory> {
+  async getCurrentSessionId(sessionId: string, signal?: AbortSignal): Promise<string> {
     requireHermesSessionId(sessionId);
-    const response = await this.requestJson<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    const response = await this.requestJson<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=1`, {
       method: "GET",
       ...signalInit(signal),
     });
-    if (
-      !isRecord(response)
-      || response.object !== "list"
-      || !isBoundedHermesIdentifier(response.session_id)
-      || !Array.isArray(response.data)
-    ) {
+    if (!isRecord(response) || !isBoundedHermesIdentifier(response.session_id)) {
       throw new Error("Hermes returned an invalid session history.");
     }
-    if (response.data.length > MAX_HERMES_SESSION_MESSAGES) {
-      throw new Error(`Hermes session history exceeds ${MAX_HERMES_SESSION_MESSAGES} messages.`);
-    }
-    return {
-      sessionId: response.session_id,
-      messages: response.data.map((value) => parseHermesSessionMessage(value)),
-    };
+    return response.session_id;
   }
 
   async chatSession(
@@ -789,20 +775,6 @@ function parseHermesSessionSummary(value: unknown, expectedId?: string): HermesS
     summary.parentSessionId = value.parent_session_id;
   }
   return summary;
-}
-
-function parseHermesSessionMessage(value: unknown): HermesSessionMessage {
-  if (!isRecord(value) || !["system", "user", "assistant", "tool"].includes(String(value.role))) {
-    throw new Error("Hermes returned an invalid session message.");
-  }
-  const content = value.content === null || value.content === undefined ? "" : value.content;
-  if (typeof content !== "string" || content.length > MAX_HERMES_SESSION_TEXT_CHARS * 10) {
-    throw new Error("Hermes returned an invalid session message content.");
-  }
-  return {
-    role: value.role as HermesSessionMessage["role"],
-    content,
-  };
 }
 
 function copyOptionalSessionText(
