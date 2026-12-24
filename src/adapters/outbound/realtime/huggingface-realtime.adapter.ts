@@ -19,6 +19,7 @@ import {
   answerLocalTaskQuestion,
   buildLocalExactSpeechResponse,
   isClearLocalWorkRequest,
+  refersToEarlierTurn,
   isLocalHushRequest,
   localRestIsInChat,
   localRoutedAction,
@@ -52,6 +53,7 @@ const LOCAL_MAX_BUFFERED_ASSISTANT_TEXT_EVENTS = 256;
 const LOCAL_MAX_BUFFERED_ASSISTANT_TEXT_CHARS = 20_000;
 // About 45 seconds of speech. The whole answer stays in the Hermes chat.
 const LOCAL_MAX_SPOKEN_ANSWER_CHARS = 700;
+const LOCAL_MAX_EXCHANGE_CHARS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const DEFAULT_CLOSE_TIMEOUT_MS = 4_000;
 export const DEFAULT_LOCAL_RESPONSE_TIMEOUT_MS = 120_000;
@@ -228,6 +230,8 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
   private readonly bufferedAssistantText: Extract<LiveModelEvent, { type: "text" }>[] = [];
   private bufferedAssistantTextChars = 0;
   private reply?: SpokenReply;
+  /** What was last said in the chat, for a task that only says "do that". */
+  private lastExchange?: { callId: string; user: string; hermes: string };
   /** The answer that the current provider response reads. */
   private reading?: SpokenReply;
   private cancelWhenCreated = false;
@@ -303,7 +307,10 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     return true;
   }
 
-  async cancelResponse(_reason?: string, _truncate?: RealtimeResponseTruncation): Promise<boolean> {
+  async cancelResponse(_reason?: string, truncate?: RealtimeResponseTruncation): Promise<boolean> {
+    // The provider sends speech faster than it plays. Clients report where playback
+    // stopped only if the user could still hear something.
+    if (truncate && (this.inputSpeechActive || this.implicitResponsePending)) this.speechInterrupted = true;
     const speaking = this.responsePending || this.responseActive;
     if (!speaking && !this.reply?.responseId) return false;
     // A cancel that arrives before the response exists would drop it without a word.
@@ -314,6 +321,7 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
   }
 
   private readAnswer(call: LiveToolCall, text: string): void {
+    this.rememberAnswer(call.id, text);
     const reply = this.reply;
     if (!reply || reply.callId !== call.id || reply.silent || this.closing) return;
     reply.received = true;
@@ -470,7 +478,9 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
       this.responseProducedOutput = false;
       this.clearBufferedResponseOutput();
       this.armResponseTimeout();
-      if (this.cancelWhenCreated || this.reading?.silent) this.sendJson({ type: "response.cancel" });
+      // The managed voice only speaks when asked to, so this one would talk over the user.
+      const talksOverUser = this.config.ownsTurnRouting && this.inputSpeechActive;
+      if (this.cancelWhenCreated || this.reading?.silent || talksOverUser) this.sendJson({ type: "response.cancel" });
       this.cancelWhenCreated = false;
     }
 
@@ -647,6 +657,7 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     }
     if (response.ok === true) {
       if (!reply.received && typeof response.message === "string") {
+        this.rememberAnswer(callId, response.message);
         this.addSentences(reply, reply.text.push(response.message));
       }
       this.addSentences(reply, reply.text.end());
@@ -785,6 +796,7 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
     this.clearBufferedResponseOutput();
     this.queue.length = 0;
     this.reply = undefined;
+    this.lastExchange = undefined;
     this.reading = undefined;
     this.handledToolCalls.clear();
     this.syntheticToolCalls.clear();
@@ -827,16 +839,35 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
 
   private routedAction(text: string): LocalRoutedAction | undefined {
     const explicit = localRoutedAction(text);
-    if (explicit) return this.canRouteAction(explicit) ? explicit : undefined;
+    // A task runs in a Hermes session of its own and can't know what "it" is. The chat does.
+    const refersBack = refersToEarlierTurn(text);
+    if (explicit?.name === "start_background_task" && refersBack) {
+      if (this.lastExchange && this.canRouteAction(explicit)) {
+        return { ...explicit, args: { ...explicit.args, recent_voice_context: this.recentVoiceContext(this.lastExchange) } };
+      }
+    } else if (explicit) {
+      return this.canRouteAction(explicit) ? explicit : undefined;
+    }
     const referencedStop = this.referencedStop(text);
     if (referencedStop) return referencedStop;
-    if (this.availableTools?.has("start_background_task") && isClearLocalWorkRequest(text)) {
+    if (this.availableTools?.has("start_background_task") && !refersBack && isClearLocalWorkRequest(text)) {
       return { name: "start_background_task", args: { message: text } };
     }
     if (this.availableTools?.has("continue_hermes_conversation")) {
       return { name: "continue_hermes_conversation", args: { message: text } };
     }
     return undefined;
+  }
+
+  /** Keeps the end of a long answer, which is where Hermes offers what to do next. */
+  private rememberAnswer(callId: string | undefined, text: string): void {
+    if (this.lastExchange?.callId !== callId || !this.lastExchange) return;
+    this.lastExchange.hermes = (this.lastExchange.hermes + text).slice(-LOCAL_MAX_EXCHANGE_CHARS);
+  }
+
+  private recentVoiceContext(exchange: { user: string; hermes: string }): string {
+    const hermes = exchange.hermes.trim();
+    return [`User: ${exchange.user}`, ...(hermes ? [`Hermes: ${hermes}`] : [])].join("\n");
   }
 
   /** "Stop it", about the task that was mentioned last. */
@@ -901,6 +932,13 @@ class HuggingFaceRealtimeSession implements LiveModelSession {
         acceptedChars: 0,
         reading: "",
       };
+    }
+    if (
+      typeof action.args.message === "string"
+      && (action.name === "continue_hermes_conversation"
+        || (action.name === "start_background_task" && action.args.recent_voice_context === undefined))
+    ) {
+      this.lastExchange = { callId: id, user: action.args.message.slice(0, LOCAL_MAX_EXCHANGE_CHARS), hermes: "" };
     }
     this.syntheticToolCalls.set(id, action);
     this.callbacks.onEvent({

@@ -34,7 +34,8 @@ export function isExplicitLocalDelegationRequest(text: string): boolean {
 
 export function isClearLocalWorkRequest(text: string): boolean {
   const value = boundedText(text);
-  if (!value) return false;
+  // "Test, test, one two" is someone trying the microphone.
+  if (!value || !spokenRequest(value)) return false;
   return [
     /^(?:please\s+)?(?:inspect|review|audit|analy[sz]e|research|investigate|check|test|run|execute|build|fix|prepare|search|find|look\s+up|browse|read|open|create|write|edit|update|change|install|remove|delete|deploy|publish|send|download|compare|summari[sz]e)\b/iu,
     /^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:inspect|review|audit|analy[sz]e|research|investigate|check|test|run|execute|build|fix|prepare|search|find|look\s+up|browse|read|open|create|write|edit|update|change|install|remove|delete|deploy|publish|send|download|compare|summari[sz]e)\b/iu,
@@ -136,41 +137,117 @@ export function localRoutedAction(text: string): LocalRoutedAction | undefined {
     if (ASKS_WHAT_IS_RUNNING.test(value)) {
       return { name: "list_background_tasks", args: { include_completed: true, summary_only: true } };
     }
-    if (isRequest(value)) return { name: "start_background_task", args: { message: value } };
+    // "Tell me a joke while the tests run in the background" is about something else.
+    const main = value.replace(/^[¿¡\s]+/u, "").replace(LEADING_CLAUSE, "").replace(TRAILING_CLAUSE, "");
+    if (IN_THE_BACKGROUND.test(main) && spokenRequest(main)) {
+      return { name: "start_background_task", args: { message: value } };
+    }
   }
   return undefined;
+}
+
+/** "Do that", "send it", "hazlo": what the user means was said before. */
+export function refersToEarlierTurn(text: string): boolean {
+  return spokenRequest(text)?.refersBack === true;
 }
 
 const IN_THE_BACKGROUND =
   /(?<!\p{L})(?:in\s+(?:the\s+)?background|(?:a|another|new)\s+background\s+task|en\s+(?:segundo\s+plano|background)|en\s+segon\s+pla|en\s+arri[eè]re[-\s]plan|in\s+secondo\s+piano|em\s+segundo\s+plano)(?!\p{L})/iu;
 
 const ASKS_WHAT_IS_RUNNING =
-  /^[¿¡\s]*(?:(?:can|could)\s+you\s+)?(?:(?:tell|show)\s+me\s+)?(?:what(?:['’]s|\s+is|\s+are)?|is\s+(?:anything|something)|are\s+there|anything|(?:dime\s+)?qu[eé]\s+(?:hay|est[aá]s?)|hay\s+algo|(?:digue['’]?m\s+)?qu[eè]\s+(?:hi\s+ha|est[aà]s?)|hi\s+ha\s+res)(?!\p{L})[\s\S]*\b(?:running|going\s+on|happening|doing|working|ejecut[aá]ndo(?:se)?|en\s+marcha|haciendo|corriendo|executant(?:-se)?|en\s+marxa|fent)\b/iu;
+  /^[¿¡\s]*(?:(?:how\s+many|which|what|cu[aá]ntas|qu[eé]|quantes|quines)\s+(?:background\s+)?(?:tasks|tareas|tasques)(?!\p{L})|(?:(?:can|could)\s+you\s+)?(?:(?:tell|show)\s+me\s+)?(?:what(?:['’]s|\s+is|\s+are)?|is\s+(?:anything|something)|are\s+there|anything|(?:dime\s+)?qu[eé]\s+(?:hay|est[aá]s?)|hay\s+algo|(?:digue['’]?m\s+)?qu[eè]\s+(?:hi\s+ha|est[aà]s?)|hi\s+ha\s+res)(?!\p{L})[\s\S]*\b(?:running|going\s+on|happening|doing|working|ejecut[aá]ndo(?:se)?|en\s+marcha|haciendo|corriendo|executant(?:-se)?|en\s+marxa|fent)\b)/iu;
+
+const LEADING_CLAUSE = /^(?:while|whilst|when|as\s+soon\s+as|once|after|mientras|cuando|mentre|quan)(?!\p{L})[^,]{1,120},\s*/iu;
+const TRAILING_CLAUSE = /[\s,](?:while|whilst|mientras|mentre)(?!\p{L})[\s\S]*$/iu;
 
 /** What people say before the request itself. */
-const REQUEST_OPENING =
-  /^(?:(?:ok(?:ay)?|hey|so|and|now|also|then|well|great|hermes|please|just|let['’]s|let\s+us|go\s+ahead\s+and|(?:can|could|would|will)\s+you|i\s+(?:need|want)\s+you\s+to|i(?:['’]d|\s+would)\s+like\s+you\s+to|vale|oye|y|ahora|tambi[eé]n|luego|bueno|por\s+favor|puedes|podr[ií]as|quiero\s+que|necesito\s+que|d['’]acord|ara|tamb[eé]|si\s+us\s+plau|pots|podries|vull\s+que|necessito\s+que|in\s+(?:the\s+)?background|en\s+(?:segundo\s+plano|background)|en\s+segon\s+pla|en\s+arri[eè]re[-\s]plan|in\s+secondo\s+piano|em\s+segundo\s+plano)(?!\p{L})[\s,.:;¿¡]*)+/iu;
+const REQUEST_OPENING = new RegExp(`^(?:(?:${[
+  "ok(?:ay)?|hey|hi|oh|ah|um+|uh+|hmm+|so|and|but|now|also|then|well|great|perfect|cool|nice|thanks|thank\\s+you|sorry|actually|maybe|perhaps",
+  "yes|yeah|yep|yup|sure|(?:all\\s*)?right|alright|fine|good|please|just|hermes|meanwhile|in\\s+the\\s+meantime|after\\s+that|first|next",
+  "no(?=\\s*[,.;:!])|let['’]s|let\\s+us|go\\s+ahead(?:\\s+and)?|go\\s+and|(?:can|could|would|will)\\s+you|why\\s+don['’]t\\s+you",
+  "(?:i|we)\\s+(?:need|want)\\s+(?:you\\s+)?to|(?:i|we)(?:['’]d|\\s+would)\\s+like\\s+(?:you\\s+)?to|(?:i|we)\\s+(?:should|have\\s+to)",
+  "(?:(?:i|we)\\s+(?:need|want)\\s+)?(?:a|another|(?:a\\s+)?new)\\s+background\\s+task(?:\\s+(?:to|that))?",
+  "si\\s+us\\s+plau|vale|oye|y|pero|ahora|tambi[eé]n|luego|despu[eé]s|bueno|bien|s[ií]|claro|venga|perfecto|genial|gracias|perdona|mientras\\s+tanto|por\\s+favor",
+  "me\\s+puedes|me\\s+podr[ií]as|puedes|podr[ií]as|quiero(?:\\s+que)?|quisiera|necesito(?:\\s+que)?|me\\s+gustar[ií]a(?:\\s+que)?|vamos\\s+a",
+  "d['’]acord|ara|tamb[eé]|despr[eé]s|b[eé]|perfecte|gr[aà]cies|perdoneu?|mentrestant|em\\s+pots|em\\s+podries|pots|podries",
+  "vull(?:\\s+que)?|necessito(?:\\s+que)?|m['’]agradaria(?:\\s+que)?|oui|s['’]il\\s+(?:te|vous)\\s+pla[iî]t|peux-tu|per\\s+favore|puoi|sim|voc[eê]\\s+pode",
+  "in\\s+(?:the\\s+)?background|en\\s+(?:segundo\\s+plano|background)|en\\s+segon\\s+pla|en\\s+arri[eè]re[-\\s]plan|in\\s+secondo\\s+piano|em\\s+segundo\\s+plano",
+].join("|")})(?!\\p{L})[\\s,.:;!¿¡…-]*)+`, "iu");
 
-/** A request opens with a verb. These words open a question, a statement or a refusal. */
-const NOT_A_REQUEST = new Set((
-  "a an the there here this that these those it its i you he she we they my your our some any no not nothing something someone "
-  + "what which who whose when where why how is are am was were do does did has have had should shall may might don don't didn didn't never "
-  + "stop cancel pause mute tell show list explain "
-  + "el la los las un una unos unas hay esto eso esta este esa ese yo tú él ella mi tu su se no nunca nada algo "
-  + "qué que cuál cuáles quién cuándo dónde cómo cuánto por es son está están estaba tengo tiene para cancela detén pausa dime muestra enséñame explica lista "
-  + "els les hi ha això allò aquest aquesta jo ell ella meu teva seva res què quin quina qui quan on com per és són està estan tinc té atura cancel·la digues digue'm mostra explica llista "
-  + "le il est-ce qu'est-ce quel quelle comment pourquoi quand où c'est ce ne je lo gli cosa che quale chi perché come dove è c'è non io o os as há isso qual quem quando onde não eu"
+const ENGLISH_WORK = new Set((
+  "add analyse analyze archive arrange assemble audit back benchmark book browse build calculate call change check clean clear clone collect "
+  + "commit compare compile compress compute continue convert copy count crawl create debug delegate delete deploy design diagnose do document download draft edit email "
+  + "examine execute export extract fetch figure fill filter find finish fix format gather generate get grab group handle implement import improve "
+  + "index inspect install investigate launch lint make measure merge migrate monitor move open optimize order organise organize plan port prepare "
+  + "process produce profile prototype publish pull push put read rebuild reboot record redo refactor refresh reinstall release remove rename render reorganize repair "
+  + "replace reproduce rerun research reset restart restore resume retry review rewrite run save scan schedule scrape search send set solve sort split "
+  + "start submit summarise summarize sync test tidy trace track train transcribe transform translate try uninstall update upgrade upload use "
+  + "validate verify watch work wrap write zip"
 ).split(" "));
 
-function isRequest(text: string): boolean {
+/** Verbs that only ask for work together with the next words. */
+const ENGLISH_WORK_PHRASE =
+  /^(?:look\s+(?:into|at|for|up|over|through)|take\s+(?:a\s+(?:\p{L}+\s+)?look|care)|have\s+a\s+(?:\p{L}+\s+)?(?:look|go)|keep\s+(?:an\s+eye|track|checking|watching|monitoring|looking)|go\s+(?:through|over))(?!\p{L})/iu;
+
+const ROMANCE_WORK = new RegExp(`^(?:${[
+  // Spanish and Catalan, without accents: revisa, revisar, revise, revises, revisi, revisis
+  "(?:actuali[tz]|actualic|analiz|analitz|analic|anot|apunt|arregl|arranc|arranqu|audit|borr|busc|busqu|calcul|cambi|canvi|carreg|carregu|carg|cargu|"
+    + "clon|compar|compil|complet|comprov|comprueb|comprob|configur|consult|control|copi|deleg|delegu|descarreg|descarregu|descarg|descargu|despleg|desplieg|despliegu|"
+    + "document|edit|ejecut|elabor|elimin|empez|empiez|empiec|encarg|encarregu|envi|esborr|escane|escanej|examin|execut|export|extra|filtr|"
+    + "gener|gestion|grab|guard|import|inici|inspeccion|instal|install|investig|investigu|lanz|lanc|limpi|list|llanc|llenc|mand|mejor|"
+    + "migr|mir|modific|modifiqu|monitoriz|mont|munt|neteg|netej|optimiz|orden|organiz|organitz|organic|pas|pass|planific|planifiqu|prepar|prob|prueb|prov|"
+    + "public|publiqu|recopil|redact|refactoriz|reinici|renombr|reserv|revis|sac|saqu|sincroniz|supervis|termin|trabaj|treball|"
+    + "tradu|transcrib|usa|utiliz|utilitz|valid|verific|verifiqu|vigil)(?:a|ar|e|es|i|is|o)",
+  "crea|crear|crei|creis|abre|abrir|abras|anade|anadir|anadas|cierra|cerrar|construye|construir|construyas|construeix|construeixis|convierte|convertir|corre|correr|corras|"
+    + "corrige|corregir|corrijas|corregeix|escribe|escribir|escribas|escriu|escriure|escriguis|extrae|extraer|fes|fer|facis|haz|hacer|hagas|"
+    + "lee|leer|leas|llegeix|llegir|llegeixis|mueve|mover|muevas|obre|obrir|obris|pon|poner|pongas|posa|posar|recoge|recoger|resume|resumir|resumas|"
+    + "resumeix|resumir|sube|subir|subas|traduce|traducir|traduzcas|tradueix|traduir",
+  // French, Italian and Portuguese
+  "analyse|analyser|cherche|chercher|compile|compiler|corrige|corriger|cree|creer|ecris|ecrire|envoie|envoyer|execute|executer|fais|faire|installe|installer|"
+    + "lance|lancer|lis|lire|nettoie|nettoyer|ouvre|ouvrir|prepare|preparer|resumer|telecharge|telecharger|traduis|traduire|trouve|trouver|verifie|verifier",
+  "aggiorna|aggiornare|analizza|analizzare|apri|avvia|avviare|cerca|cercare|controlla|controllare|correggi|crea|creare|esegui|eseguire|fai|fare|installa|installare|invia|inviare|"
+    + "leggi|leggere|lancia|lanciare|prepara|preparare|riassumi|scarica|scaricare|scrivi|scrivere|traduci|verifica|verificare",
+  "abra|analise|atualize|baixe|compile|corrija|crie|envie|escreva|execute|faca|fazer|instale|leia|procure|resuma|revise|rode|rodar|teste|traduza|verifique",
+].join("|")})$`, "u");
+
+const ROMANCE_OBJECT = /(?:(?:me|te|se|nos)?(l[aoe]s?)|me|nos|[-'](?:me|m|la|lo|les|los|ls|l|hi|ho|en)(?:[-'](ho|la|lo|les|los|ls|l))?)$/u;
+
+/** The request in what someone said, or undefined for a question, a remark or a refusal. */
+function spokenRequest(text: string): { refersBack: boolean } | undefined {
   const request = text.replace(/^[¿¡\s]+/u, "").replace(REQUEST_OPENING, "");
-  // "Do the release check" and "have a look" are requests. "Do you…" and "have you…" are questions.
-  if (/^(?:do\s+(?!(?:you|we|i|they|people|these|those|any|not)\b)|have\s+a\s)/iu.test(request)) return true;
-  const firstWord = /^[\p{L}·'’-]+/u.exec(request)?.[0].toLocaleLowerCase().replaceAll("’", "'");
-  if (firstWord === undefined || NOT_A_REQUEST.has(firstWord)) return false;
-  const beforeApostrophe = firstWord.split("'")[0]!; // "there's", "that'll"
-  return beforeApostrophe === firstWord || !NOT_A_REQUEST.has(beforeApostrophe);
+  const token = /^[\p{L}·'’-]+/u.exec(request)?.[0];
+  if (!token) return undefined;
+  const rest = request.slice(token.length);
+  // "Build is stuck in the background" and "Search isn't working" say something. They don't ask for it.
+  if (/^\s*,|^\s+(?:of|is|isn['’]t|are|aren['’]t|was|were|has|hasn['’]t|have|will|won['’]t|keeps|es|est[aá]n?|ha|han|[eé]s|s[oó]n)(?!\p{L})/iu.test(rest)) {
+    return undefined;
+  }
+  // "Continue in the background" and a plain "Check" need the turn before as well.
+  const bare = !/\p{L}/u.test(rest.replace(IN_THE_BACKGROUND, "").replace(/(?<!\p{L})(?:please|now|again|por\s+favor|ahora|si\s+us\s+plau|ara)(?!\p{L})/giu, ""));
+  const refersBack = bare || EARLIER_OBJECT.test(rest);
+  const word = token.normalize("NFD").replace(/[\p{Mark}·]/gu, "").replaceAll("’", "'").toLocaleLowerCase("en-US");
+  if (ENGLISH_WORK_PHRASE.test(request)) return { refersBack: EARLIER_OBJECT.test(request.replace(ENGLISH_WORK_PHRASE, "")) };
+  if (ENGLISH_WORK.has(word)) {
+    // "Do you…" and "do not…" aren't requests, and "put some music on" isn't work.
+    if (word === "do" && /^\s+(?:you|we|i|they|people|not)(?!\p{L})/iu.test(rest)) return undefined;
+    return word === "put" && !refersBack ? undefined : { refersBack };
+  }
+  if (ROMANCE_WORK.test(word)) return /^po[ns]/u.test(word) && !refersBack ? undefined : { refersBack };
+  const object = ROMANCE_OBJECT.exec(word);
+  if (object && ROMANCE_WORK.test(word.slice(0, object.index))) {
+    const pronoun = object[1] ?? object[2] ?? /[-'](la|lo|les|los|ls|l|ho)$/u.exec(object[0])?.[1];
+    return { refersBack: refersBack || pronoun !== undefined };
+  }
+  return undefined;
 }
+
+/** The object of a request, when it's only a pointer to something said before. */
+const EARLIER_OBJECT = new RegExp(`^\\s*(?:(?:up|out|on|over|into|at|for|through|with|en|con|amb|sobre)\\s+)?(?:${[
+  "(?:it|them|those|both|all\\s+of\\s+(?:it|them|that|this))(?!['’]?\\p{L})",
+  "that(?!['’]?\\p{L})(?!\\s+(?:the|a|an|my|our|your|all|every|each|it|we|they|there|no|nothing|everything|nobody)(?!\\p{L}))",
+  "(?:this|these|the\\s+same)(?=\\s*(?:$|[.,;:!?]|(?:again|now|later|too|first|please|and|for|in|on|to|with|while|when)(?!\\p{L})))",
+  "(?:eso|esto|aquello|esos?|esas?|aquel(?:la)?|aix[oò]|all[oò]|aquell(?:a|s|es)?|[cç]a|cela|questo|quello|isso|isto)(?!\\p{L})",
+].join("|")})`, "iu");
 
 /** Answers from the task list itself, so the voice never adds a result or a state of its own. */
 export function answerLocalTaskQuestion(

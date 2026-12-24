@@ -8,6 +8,7 @@ import {
   localRestIsInChat,
   localRoutedAction,
   matchLocalStoppableTask,
+  refersToEarlierTurn,
   selectLocalFinishedTask,
   selectLocalStoppableTasks,
   selectLocalTaskForQuestion,
@@ -23,6 +24,8 @@ describe("managed local voice routing", () => {
     "Can you tell me what is going on in the background?",
     "¿Qué hay ejecutándose en segundo plano?",
     "Què hi ha en marxa en segon pla?",
+    "How many tasks are running in the background?",
+    "¿Cuántas tareas hay en segundo plano?",
   ])("lists the tasks for a question about them: %s", (utterance) => {
     expect(localRoutedAction(utterance)?.name).toBe("list_background_tasks");
   });
@@ -50,6 +53,17 @@ describe("managed local voice routing", () => {
     "Lance les tests en arrière-plan.",
     "Esegui i test in background.",
     "Execute os testes em segundo plano.",
+    "Yes, do it in the background.",
+    "No, run them in the background.",
+    "Um, I want to run the tests in the background.",
+    "Why don't you check my email in the background?",
+    "Run the tests in the background while I eat.",
+    "I need a background task to check the logs.",
+    "Keep an eye on the logs in the background.",
+    "Sí, hazlo en segundo plano.",
+    "Quiero que ejecutes los tests en segundo plano.",
+    "Mientras tanto, prepárame un resumen en segundo plano.",
+    "Fes-ho en segon pla.",
   ])("recognizes an explicit delegation: %s", (utterance) => {
     expect(isExplicitLocalDelegationRequest(utterance)).toBe(true);
     expect(localRoutedAction(utterance)).toEqual({
@@ -76,6 +90,21 @@ describe("managed local voice routing", () => {
     "¿Qué significa en segundo plano?",
     "No lo hagas en segundo plano.",
     "Hi ha soroll en segon pla.",
+    "Sorry, there's noise in the background.",
+    "Oh, that's my dog barking in the background.",
+    "Actually, what was that in the background?",
+    "Music is playing in the background.",
+    "Alright, how is that going in the background?",
+    "Build is still running in the background.",
+    "No, don't run it in the background.",
+    "Put some music on in the background.",
+    "Tell me a joke while the tests run in the background.",
+    "While that runs in the background, tell me about Rome.",
+    "I need the tests to run in the background.",
+    "Perdona, hay ruido en segundo plano.",
+    "Pon música en segundo plano.",
+    "No ejecutes los tests en segundo plano.",
+    "Cuéntame un chiste mientras se ejecuta en segundo plano.",
   ])("does not turn ordinary or ambiguous speech into a control: %s", (utterance) => {
     expect(isExplicitLocalDelegationRequest(utterance)).toBe(false);
     expect(localRoutedAction(utterance)).toBeUndefined();
@@ -94,9 +123,39 @@ describe("managed local voice routing", () => {
   });
 
   it.each([
+    "Do it.",
+    "Yes, do that in the background.",
+    "Delete that file.",
+    "Run them again.",
+    "Look into it, please.",
+    "Test.",
+    "Continue in the background, please.",
+    "Hazlo.",
+    "Envía eso.",
+    "Executa'ls en segon pla.",
+  ])("knows that a request points to something said before: %s", (utterance) => {
+    expect(refersToEarlierTurn(utterance)).toBe(true);
+  });
+
+  it.each([
+    "Run the tests.",
+    "Check that the tests pass.",
+    "Check if it's raining.",
+    "Write the docs and send them to me.",
+    "Review these three files.",
+    "Prepárame un resumen.",
+    "How are you today?",
+  ])("knows that a request says everything itself: %s", (utterance) => {
+    expect(refersToEarlierTurn(utterance)).toBe(false);
+  });
+
+  it.each([
     "Can you explain what repository inspection means?",
     "Do you think we should inspect it?",
     "Should we run the tests?",
+    "Test, test, one two.",
+    "Change of plans, let's talk about dinner.",
+    "Search isn't working today.",
     "How are you today?",
     "Tell me a joke.",
   ])("keeps non-work conversation in the realtime model: %s", (utterance) => {

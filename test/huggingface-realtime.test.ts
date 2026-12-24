@@ -1191,6 +1191,40 @@ describe("Hugging Face speech-to-speech adapter", () => {
       await session.close();
     });
 
+    it("takes stop as quiet while the user still hears an answer that was sent in full", async () => {
+      const { harness, events, session, hear, finishReading } = await connectManaged({
+        tools: ["continue_hermes_conversation", "start_background_task", "list_background_tasks", "stop_background_task"],
+      });
+      const call = await hear("Tell me about the release.");
+      await session.sendToolResponse(call, { ok: true, message: "It has three parts." });
+      await waitUntil(() => spoken(harness).length === 1);
+      await finishReading("resp_1");
+      await waitUntil(() => responses(events).length === 2);
+
+      harness.send({ type: "input_audio_buffer.speech_started", item_id: "stop", audio_start_ms: 100 });
+      await waitUntil(() => events.filter((event) => event.type === "input_speech_started").length === 2);
+      await session.cancelResponse("user interrupted", { itemId: "item_resp_1", contentIndex: 0, audioEndMs: 300 });
+      harness.send({ type: "input_audio_buffer.speech_stopped", item_id: "stop", audio_end_ms: 900 });
+      harness.send({
+        type: "conversation.item.input_audio_transcription.completed", item_id: "stop", transcript: "Stop it.",
+      });
+      await waitUntil(() => events.some((event) => event.type === "input_speech_dismissed"));
+      expect(events.filter((event) => event.type === "tool_call")).toHaveLength(1);
+      await session.close();
+    });
+
+    it("does not start to speak while the user is talking", async () => {
+      const { harness, events, session, hear } = await connectManaged();
+      const call = await hear("What did we decide?");
+      session.speakToolText!(call, "We ship on Friday. ");
+      await waitUntil(() => spoken(harness).length === 1);
+      harness.send({ type: "input_audio_buffer.speech_started", item_id: "more", audio_start_ms: 100 });
+      harness.send({ type: "response.created", response: { id: "resp_1", status: "in_progress" } });
+      await waitUntil(() => harness.messages.some((message) => message.type === "response.cancel"));
+      expect(events.some((event) => event.type === "audio")).toBe(false);
+      await session.close();
+    });
+
     it.each([
       { name: "an empty transcript", event: { type: "conversation.item.input_audio_transcription.completed", transcript: "  " } },
       { name: "a failed transcript", event: { type: "conversation.item.input_audio_transcription.failed", error: {} } },
@@ -1264,6 +1298,32 @@ describe("Hugging Face speech-to-speech adapter", () => {
       await session.sendToolResponse(call, { ok: true, message: "" });
       await delay(10);
       expect(spoken(harness)).toHaveLength(1);
+      await session.close();
+    });
+
+    it("tells a background task what \"it\" is", async () => {
+      const { session, hear } = await connectManaged({ tools: ["continue_hermes_conversation", "start_background_task"] });
+      const question = await hear("Could the tests fail on Linux?");
+      session.speakToolText!(question, "Maybe. I can run them ");
+      session.speakToolText!(question, "on Linux.");
+      await session.sendToolResponse(question, { ok: true, message: "Maybe. I can run them on Linux." });
+      expect(await hear("Yes, do it in the background.")).toMatchObject({
+        name: "start_background_task",
+        args: {
+          message: "Yes, do it in the background.",
+          recent_voice_context: "User: Could the tests fail on Linux?\nHermes: Maybe. I can run them on Linux.",
+        },
+      });
+      expect((await hear("Check the logs in the background.")).args).toEqual({ message: "Check the logs in the background." });
+      await session.close();
+    });
+
+    it("asks in the chat when nothing was said before that \"it\" could be", async () => {
+      const { session, hear } = await connectManaged({ tools: ["continue_hermes_conversation", "start_background_task"] });
+      expect(await hear("Do it in the background.")).toMatchObject({
+        name: "continue_hermes_conversation",
+        args: { message: "Do it in the background." },
+      });
       await session.close();
     });
 
