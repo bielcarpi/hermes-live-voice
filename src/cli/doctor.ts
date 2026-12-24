@@ -357,8 +357,8 @@ async function inspectHermesVersion(
     return fail(
       "hermes-version",
       "Hermes version",
-      `v${version} is unsupported.`,
-      `Update Hermes Agent to v${HERMES_COMPATIBILITY.minimumVersion} or newer. v${HERMES_COMPATIBILITY.testedVersion} is the latest tested version.`,
+      `v${version} is too old.`,
+      `Live Voice needs v${HERMES_COMPATIBILITY.minimumVersion} or newer. Run \`hermes update\`.`,
     );
   }
   if (status === "tested") {
@@ -376,11 +376,10 @@ async function inspectHermesVersion(
     );
   }
   if (status === "newer") {
-    return warn(
+    return pass(
       "hermes-version",
       "Hermes version",
-      `v${version} is newer than the latest tested version, v${HERMES_COMPATIBILITY.testedVersion}.`,
-      "Keep the capability checks enabled and report any compatibility issue.",
+      `v${version}; Live Voice was tested with v${HERMES_COMPATIBILITY.testedVersion}`,
     );
   }
   return warn(

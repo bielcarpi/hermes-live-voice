@@ -9,6 +9,7 @@ import {
   LOCAL_FUNCTIONAL_PROVIDER_SMOKE_TIMEOUT_MS,
   runLiveProviderSmoke,
 } from "../live-provider-smoke.js";
+import { classifyHermesVersion, HERMES_COMPATIBILITY, parseHermesVersion } from "../hermes-compatibility.js";
 import { buildReadinessReport, type ReadinessReport } from "../readiness.js";
 import {
   readManagedConfig,
@@ -166,13 +167,14 @@ export async function runSetup(
     ?? (env.HERMES_HOME ? join(hermesHome, "hermes-live", "config.env") : undefined);
   const pluginsDir = options.pluginsDir ?? join(hermesHome, "plugins");
   await assertPluginFolderIsOurs({ dir: pluginsDir });
+  const hermesCommand = options.hermesCommand
+    ? await findCommand(options.hermesCommand, env)
+    : await findCommand("hermes", env);
+  if (hermesCommand) await assertSupportedHermes(hermesCommand, runner, env);
   const existing = await readManagedConfig({ path: managedConfigPath, home });
   const legacy = await readLegacyHermesEnvironment(hermesHome);
   const inherited = firstDefinedEnvironment(env, existing.values, legacy);
   const provider = await selectProvider(options, inherited, dependencies);
-  const hermesCommand = options.hermesCommand
-    ? await findCommand(options.hermesCommand, env)
-    : await findCommand("hermes", env);
   const hermesUrl = options.hermesUrl ?? inherited.HERMES_BASE_URL ?? "http://127.0.0.1:8642";
   const canManageHermesGateway = options.service
     && isDefaultLocalHermesApi(hermesUrl)
@@ -573,6 +575,17 @@ async function requireTextValue(
   const value = (await (dependencies.prompt ?? promptText)(prompt)).trim();
   if (!value) throw new Error(`${prompt.replace(/:\s*$/u, "")} is required.`);
   return value;
+}
+
+/** Runs before setup changes anything: an older Hermes skips this plugin, and setup removes the previous one. */
+async function assertSupportedHermes(command: string, runner: CommandRunner, env: NodeJS.ProcessEnv): Promise<void> {
+  const result = await runner(command, ["--version"], { env, timeoutMs: HERMES_PLUGIN_TIMEOUT_MS }).catch(() => undefined);
+  const version = parseHermesVersion(result?.stdout ?? "");
+  if (classifyHermesVersion(version) !== "unsupported") return;
+  throw new Error(
+    `Live Voice needs Hermes Agent ${HERMES_COMPATIBILITY.minimumVersion} or newer, and you have ${version}. `
+    + "Run `hermes update`, then run this again. Nothing was changed.",
+  );
 }
 
 async function enableHermesPlugin(

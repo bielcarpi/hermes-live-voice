@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { chmod, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp } from "node:fs/promises";
@@ -181,6 +181,22 @@ describe("setup", () => {
     expect(onLinux.question).not.toContain("This Mac");
     expect(onLinux.provider).toBe("OpenAI API key: ");
     expect((await answers("", { ...mac, totalMemoryBytes: 8 * 1024 ** 3 })).question).not.toContain("This Mac");
+  });
+
+  it("stops on an older Hermes before it changes anything", async () => {
+    const home = await temporaryHome();
+    const calls: string[][] = [];
+    await expect(runSetup(parseSetupOptions(["--provider", "mock"]), {
+      home,
+      env: {},
+      findCommand: async () => "/bin/hermes",
+      runner: async (command, args) => {
+        calls.push([...args]);
+        return { ...commandResult(command, args), stdout: "Hermes Agent v1.0.8 (2026.12.20)\n" };
+      },
+    })).rejects.toThrow(/needs Hermes Agent 1\.1\.0 or newer, and you have 1\.0\.8.*hermes update/u);
+    expect(calls).toEqual([["--version"]]);
+    await expect(readdir(home)).resolves.toEqual([]);
   });
 
   it("fails non-interactively before writing when required secrets are absent", async () => {

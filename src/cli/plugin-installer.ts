@@ -145,7 +145,7 @@ async function isInstalledByHermes(pluginsDir: string): Promise<boolean> {
 }
 
 async function assertPluginSource(source: string): Promise<void> {
-  if (!(await fileExists(join(source, "plugin.yaml"))) || !(await fileExists(join(source, "__init__.py")))) {
+  if (!(await fileExists(join(source, "plugin.yaml"))) || !(await fileExists(join(source, "desktop", "plugin.js")))) {
     throw new Error(`Hermes plugin source is incomplete: ${source}`);
   }
 }
