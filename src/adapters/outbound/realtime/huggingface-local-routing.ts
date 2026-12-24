@@ -52,11 +52,8 @@ export function localRoutedAction(text: string): LocalRoutedAction | undefined {
   if ([
     /^(?:please\s+)?delegate\b/iu,
     /^(?:can|could|would|will)\s+you\s+(?:please\s+)?delegate\b/iu,
-    /^(?:please\s+)?(?:do|run|start|handle|execute|research|investigate|analy[sz]e|check|build|fix|prepare|work(?:\s+on)?|keep\s+working)\b[\s\S]*\bin\s+(?:the\s+)?background\b/iu,
     /^(?:por\s+favor[,\s]+)?delega\b/iu,
     /^(?:puedes|podr[ií]as|pots|podries)\s+(?:por\s+favor\s+|si\s+us\s+plau\s+)?delegar\b/iu,
-    /^(?:por\s+favor\s+)?(?:haz|ejecuta|investiga|analiza|revisa|prepara|trabaja)\b[\s\S]*\ben\s+(?:segundo\s+plano|background)\b/iu,
-    /^(?:si\s+us\s+plau[,\s]+)?(?:fes|executa|investiga|analitza|revisa|prepara|treballa)\b[\s\S]*\ben\s+(?:segon\s+pla|background)\b/iu,
   ].some((pattern) => pattern.test(value))) {
     return { name: "start_background_task", args: { message: value } };
   }
@@ -135,7 +132,42 @@ export function localRoutedAction(text: string): LocalRoutedAction | undefined {
   ].some((pattern) => pattern.test(value))) {
     return { name: "list_background_tasks", args: { include_completed: true, summary_only: true } };
   }
+  if (IN_THE_BACKGROUND.test(value)) {
+    if (ASKS_WHAT_IS_RUNNING.test(value)) {
+      return { name: "list_background_tasks", args: { include_completed: true, summary_only: true } };
+    }
+    if (isRequest(value)) return { name: "start_background_task", args: { message: value } };
+  }
   return undefined;
+}
+
+const IN_THE_BACKGROUND =
+  /(?<!\p{L})(?:in\s+(?:the\s+)?background|(?:a|another|new)\s+background\s+task|en\s+(?:segundo\s+plano|background)|en\s+segon\s+pla|en\s+arri[eè]re[-\s]plan|in\s+secondo\s+piano|em\s+segundo\s+plano)(?!\p{L})/iu;
+
+const ASKS_WHAT_IS_RUNNING =
+  /^[¿¡\s]*(?:(?:can|could)\s+you\s+)?(?:(?:tell|show)\s+me\s+)?(?:what(?:['’]s|\s+is|\s+are)?|is\s+(?:anything|something)|are\s+there|anything|(?:dime\s+)?qu[eé]\s+(?:hay|est[aá]s?)|hay\s+algo|(?:digue['’]?m\s+)?qu[eè]\s+(?:hi\s+ha|est[aà]s?)|hi\s+ha\s+res)(?!\p{L})[\s\S]*\b(?:running|going\s+on|happening|doing|working|ejecut[aá]ndo(?:se)?|en\s+marcha|haciendo|corriendo|executant(?:-se)?|en\s+marxa|fent)\b/iu;
+
+/** What people say before the request itself. */
+const REQUEST_OPENING =
+  /^(?:(?:ok(?:ay)?|hey|so|and|now|also|then|well|great|hermes|please|just|let['’]s|let\s+us|go\s+ahead\s+and|(?:can|could|would|will)\s+you|i\s+(?:need|want)\s+you\s+to|i(?:['’]d|\s+would)\s+like\s+you\s+to|vale|oye|y|ahora|tambi[eé]n|luego|bueno|por\s+favor|puedes|podr[ií]as|quiero\s+que|necesito\s+que|d['’]acord|ara|tamb[eé]|si\s+us\s+plau|pots|podries|vull\s+que|necessito\s+que|in\s+(?:the\s+)?background|en\s+(?:segundo\s+plano|background)|en\s+segon\s+pla|en\s+arri[eè]re[-\s]plan|in\s+secondo\s+piano|em\s+segundo\s+plano)(?!\p{L})[\s,.:;¿¡]*)+/iu;
+
+/** A request opens with a verb. These words open a question, a statement or a refusal. */
+const NOT_A_REQUEST = new Set((
+  "a an the there here this that these those it its i you he she we they my your our some any no not nothing something someone "
+  + "what which who whose when where why how is are am was were do does did has have had should shall may might don don't didn didn't never "
+  + "stop cancel pause mute tell show list explain "
+  + "el la los las un una unos unas hay esto eso esta este esa ese yo tú él ella mi tu su se no nunca nada algo "
+  + "qué que cuál cuáles quién cuándo dónde cómo cuánto por es son está están estaba tengo tiene para cancela detén pausa dime muestra enséñame explica lista "
+  + "els les hi ha això allò aquest aquesta jo ell ella meu teva seva res què quin quina qui quan on com per és són està estan tinc té atura cancel·la digues digue'm mostra explica llista "
+  + "le il est-ce qu'est-ce quel quelle comment pourquoi quand où c'est ce ne je lo gli cosa che quale chi perché come dove è c'è non io o os as há isso qual quem quando onde não eu"
+).split(" "));
+
+function isRequest(text: string): boolean {
+  const request = text.replace(/^[¿¡\s]+/u, "").replace(REQUEST_OPENING, "");
+  const firstWord = /^[\p{L}·'’-]+/u.exec(request)?.[0].toLocaleLowerCase().replaceAll("’", "'");
+  if (firstWord === undefined || NOT_A_REQUEST.has(firstWord)) return false;
+  const beforeApostrophe = firstWord.split("'")[0]!; // "there's", "that'll"
+  return beforeApostrophe === firstWord || !NOT_A_REQUEST.has(beforeApostrophe);
 }
 
 /** Answers from the task list itself, so the voice never adds a result or a state of its own. */

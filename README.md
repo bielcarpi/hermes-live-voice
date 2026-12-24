@@ -19,10 +19,9 @@ hermes-live setup
 Setup asks which voice you want, installs the plugin, and starts a small gateway in the background. Then, in Hermes:
 
 1. Open **Hermes Market → Plugins** and turn on **Live Voice**.
-2. Open a chat that has at least one message.
-3. Press the ⚡ button next to the message box and talk.
+2. Open a chat, press the ⚡ button next to the message box, and talk.
 
-Try: *"Run the tests in the background. While that runs, help me plan the release."*
+Say *"Run the tests in the background"*, and then go on with *"While that runs, help me plan the release"*.
 
 Talk over an answer to interrupt it. **Tasks**, above the message box, shows what is running and what came back. Ending voice doesn't stop the work. **Stop** does.
 

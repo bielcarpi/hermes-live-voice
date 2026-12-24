@@ -18,10 +18,35 @@ const TASK_B = "task_fedcba9876543210fedcba9876543210";
 
 describe("managed local voice routing", () => {
   it.each([
+    "What's running in the background?",
+    "Is anything still running in the background?",
+    "Can you tell me what is going on in the background?",
+    "¿Qué hay ejecutándose en segundo plano?",
+    "Què hi ha en marxa en segon pla?",
+  ])("lists the tasks for a question about them: %s", (utterance) => {
+    expect(localRoutedAction(utterance)?.name).toBe("list_background_tasks");
+  });
+
+  it.each([
     "Please delegate this task in the background: inspect the repo.",
     "Could you delegate a background task to run the tests?",
     "Investiga este error en segundo plano, por favor.",
     "Si us plau, treballa en això en segon pla.",
+    "Run the tests in the background.",
+    "In the background, check the changelog and run the tests.",
+    "Can you check the logs in the background?",
+    "OK, now I want you to look for flaky tests in the background.",
+    "While we talk, tidy up the downloads folder in the background.",
+    "Start a background task to update the dependencies.",
+    "En segundo plano, revisa los registros.",
+    "¿Puedes pasar las pruebas en segundo plano?",
+    "Vale, pasa las pruebas en segundo plano.",
+    "Quiero que ordenes las descargas en segundo plano.",
+    "En segon pla, comprova els registres.",
+    "Pots passar les proves en segon pla?",
+    "Lance les tests en arrière-plan.",
+    "Esegui i test in background.",
+    "Execute os testes em segundo plano.",
   ])("recognizes an explicit delegation: %s", (utterance) => {
     expect(isExplicitLocalDelegationRequest(utterance)).toBe(true);
     expect(localRoutedAction(utterance)).toEqual({
@@ -38,6 +63,14 @@ describe("managed local voice routing", () => {
     "Stop it.",
     "How are you today?",
     "Tell me a joke.",
+    "I heard a noise in the background.",
+    "There's music in the background.",
+    "Don't run it in the background.",
+    "How do I run a script in the background?",
+    "Does it keep going in the background?",
+    "¿Qué significa en segundo plano?",
+    "No lo hagas en segundo plano.",
+    "Hi ha soroll en segon pla.",
   ])("does not turn ordinary or ambiguous speech into a control: %s", (utterance) => {
     expect(isExplicitLocalDelegationRequest(utterance)).toBe(false);
     expect(localRoutedAction(utterance)).toBeUndefined();
