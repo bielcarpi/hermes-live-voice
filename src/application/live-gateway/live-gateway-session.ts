@@ -231,7 +231,7 @@ export class LiveGatewaySession {
           },
           onError: (error) => {
             if (!this.readySent) {
-              rejectOpen(new Error(publicRealtimeStartupError(error, this.deps.config.server.providerReadyTimeoutMs)));
+              rejectOpen(new Error(publicRealtimeStartupError(error)));
               return;
             }
             this.deps.logger.warn("realtime provider reported an error", {
@@ -392,7 +392,7 @@ export class LiveGatewaySession {
           new Error(
             startupPhase === "hermes"
               ? publicHermesStartupError(error)
-              : publicRealtimeStartupError(error, this.deps.config.server.providerReadyTimeoutMs),
+              : publicRealtimeStartupError(error),
           ),
           true,
           message.id,
@@ -1847,7 +1847,7 @@ function publicHermesStartupError(error: unknown): string {
   return "Voice can't start because Hermes didn't answer as expected. Check that Hermes is running, then run `hermes-live doctor`.";
 }
 
-function publicRealtimeStartupError(error: unknown, readyTimeoutMs: number): string {
+function publicRealtimeStartupError(error: unknown): string {
   const message = errorToMessage(error);
   if (
     message.includes("Realtime provider did not") ||
@@ -1856,7 +1856,7 @@ function publicRealtimeStartupError(error: unknown, readyTimeoutMs: number): str
   ) {
     return boundedText(message, 500);
   }
-  return `The voice service didn't start within ${Math.round(readyTimeoutMs / 1_000)} seconds. Run \`hermes-live doctor\` to see why.`;
+  return "The voice service didn't start. Run `hermes-live doctor` to see why.";
 }
 
 function providerCloseLogDetail(value: unknown): Record<string, unknown> {

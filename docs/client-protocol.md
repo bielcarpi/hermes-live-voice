@@ -306,7 +306,7 @@ Stop the current answer. Tasks keep running:
 }
 ```
 
-`truncate` tells OpenAI how much of the answer the user heard. Local voice ignores it. Gemini has no cancel message; it stops when it hears the user talk.
+`truncate` tells OpenAI how much of the answer the user heard. Local voice uses it to tell a "stop" that is meant for the voice from one that is meant for a task, so send it only if something was still playing. Gemini has no cancel message; it stops when it hears the user talk.
 
 If the user asks the voice to stop listening, the gateway sends:
 
