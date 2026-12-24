@@ -288,7 +288,7 @@ export async function runSetup(
     ...(config.server.authToken ? { authToken: config.server.authToken } : {}),
   });
   const plugin = await installHermesPlugin({ dir: pluginsDir, mode: "copy", force: true });
-  const hermesCli = await enableHermesPlugin(options, env, runner, findCommand, hermesCommand);
+  // Before enabling: Hermes refuses the new plugin's tool while the old plugin still has it.
   const replacedFormerPlugin = await removeFormerPlugin(
     { dir: pluginsDir },
     hermesCommand && options.enablePlugin && options.pluginsDir === undefined
@@ -298,6 +298,7 @@ export async function runSetup(
   if (replacedFormerPlugin) {
     dependencies.progress?.("The plugin is now called live-voice. Removed the old hermes-live plugin.");
   }
+  const hermesCli = await enableHermesPlugin(options, env, runner, findCommand, hermesCommand);
   const hermesGateway = canManageHermesGateway && hermesCommand
     ? await ensureHermesGatewayReady(config, {
       command: hermesCommand,

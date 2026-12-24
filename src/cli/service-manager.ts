@@ -268,7 +268,14 @@ async function installService(options: ResolvedServiceOptions): Promise<void> {
     await prepareLaunchdLogs(options);
     await expectSuccess(await options.runner("launchctl", ["bootstrap", launchdUserDomain(options), definitionPath]));
   } else {
-    await expectSuccess(await options.runner("systemctl", ["--user", "daemon-reload"]));
+    const reload = await options.runner("systemctl", ["--user", "daemon-reload"]);
+    if (reload.code !== 0) {
+      await rm(definitionPath, { force: true });
+      throw new Error(
+        `systemd can't run a background service for this user (${reload.stderr.trim() || `exit code ${reload.code}`}). `
+        + "Run `hermes-live setup --no-service`, then start the gateway with `hermes-live serve`.",
+      );
+    }
     await expectSuccess(await options.runner("systemctl", ["--user", "enable", options.label]));
   }
 }

@@ -114,6 +114,18 @@ describe("service manager", () => {
     expect(calls).toContainEqual(["systemctl", ["--user", "enable", SERVICE_LABEL]]);
   });
 
+  it("says how to run the gateway when there is no systemd", async () => {
+    const runner = fakeRunner([], (command, args) => ({ ...result(command, args, 127), stderr: "spawn systemctl ENOENT" }));
+
+    await expect(runServiceAction("install", {
+      home: await temporaryHome(),
+      platform: "linux",
+      nodePath: "/usr/bin/node",
+      cliPath: "/opt/hermes-live/dist/cli.js",
+      runner,
+    })).rejects.toThrow("setup --no-service");
+  });
+
   it("bootstraps a launch agent in the current GUI domain", async () => {
     const home = await temporaryHome();
     const calls: Array<[string, string[]]> = [];
