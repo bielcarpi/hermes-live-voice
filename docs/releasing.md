@@ -21,7 +21,7 @@
    git push origin vX.Y.Z
    ```
 
-The tag starts [release.yml](../.github/workflows/release.yml). It runs the checks again, creates the GitHub release, and waits for approval in the `npm` environment before it publishes. Prereleases go to npm's `next` tag, everything else to `latest`. There is no npm token: npm trusts that workflow and environment.
+   The tag starts [release.yml](../.github/workflows/release.yml). It runs the checks again, creates the GitHub release, and waits for approval in the `npm` environment before it publishes. Prereleases go to npm's `next` tag, everything else to `latest`. There is no npm token: npm trusts that workflow and environment.
 
 6. Update the entry in the [Hermes plugin catalog](https://github.com/NousResearch/hermes-agent/tree/main/plugin-catalog) with the new commit and version.
 

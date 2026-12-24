@@ -27,7 +27,7 @@ Three models run on your Mac:
 
 Hermes writes the answers with the model you chose there, and you hear each sentence as soon as Hermes finishes it. If that model is also local, nothing you say leaves your Mac.
 
-The speech server keeps its models in memory only while voice is on. After a long break, the first answer can take a little longer.
+The speech server uses about 2 GB of memory. macOS can move that out of the way when voice is off and other apps need the room, and then the first answer takes a few seconds longer.
 
 Long answers are read up to 700 characters. The rest is in the chat, and so are code, tables and links.
 

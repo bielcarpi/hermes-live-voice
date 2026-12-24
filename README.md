@@ -5,7 +5,7 @@ Talk to [Hermes Agent](https://github.com/NousResearch/hermes-agent) while it wo
 [![CI](https://github.com/bielcarpi/hermes-live-voice/actions/workflows/ci.yml/badge.svg)](https://github.com/bielcarpi/hermes-live-voice/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/hermes-live-voice)](https://www.npmjs.com/package/hermes-live-voice)
 
-![Hermes Desktop with voice on and a background task running](assets/live-voice-desktop.jpg)
+![A Hermes chat with Live Voice listening and a background task running](assets/live-voice-desktop.jpg)
 
 ## Quick start
 
