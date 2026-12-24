@@ -263,13 +263,13 @@
       tone: "warning",
       detail: status.provider === "local"
         ? "Local voice is not ready. Run hermes-live local restart, then hermes-live doctor."
-        : (status.error || "The provider or Hermes bridge is not ready.") + " Run hermes-live doctor for the exact fix.",
+        : (status.error || "The provider or Hermes bridge is not ready.") + " Run hermes-live doctor to see how to fix it.",
     };
     if (status.ready === true) return { label: "Ready", tone: "success", detail: "Gateway and Hermes bridge are ready." };
     if (status.error) return {
       label: "Unavailable",
       tone: "danger",
-      detail: status.error + " Run hermes-live doctor for the exact fix.",
+      detail: status.error + " Run hermes-live doctor to see how to fix it.",
     };
     return { label: "Unknown", tone: "neutral", detail: "Gateway readiness has not been reported." };
   }

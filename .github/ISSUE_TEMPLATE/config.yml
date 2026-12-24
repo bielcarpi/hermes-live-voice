@@ -1,14 +1,11 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: Setup help and ideas
+  - name: Question or setup help
     url: https://github.com/bielcarpi/hermes-live-voice/discussions
-    about: Ask questions, show a client, or discuss a deployment before filing a bug.
-  - name: Provider receipt template
-    url: https://github.com/bielcarpi/hermes-live-voice/blob/main/docs/provider-compatibility-receipt-template.md
-    about: Use this when sharing live OpenAI, Gemini, or local provider evidence.
-  - name: Report a security vulnerability
+    about: Ask here if you're not sure it's a bug.
+  - name: Security problem
     url: https://github.com/bielcarpi/hermes-live-voice/security/advisories/new
-    about: Send vulnerability details privately. Never disclose secrets or exploits in a public issue.
-  - name: Hermes Agent support
-    url: https://github.com/NousResearch/hermes-agent
-    about: Use the upstream Hermes repository for Hermes core behavior unrelated to this gateway.
+    about: Report it privately.
+  - name: Problem with Hermes itself
+    url: https://github.com/NousResearch/hermes-agent/issues
+    about: For anything that also happens without Live Voice.

@@ -270,7 +270,7 @@ export class TerminalGatewaySession {
         break;
       case "/stop":
         if (args[0]) this.requestStop(args[0]);
-        else this.line("[input] Usage: /stop <taskId>. Name the exact task; /interrupt only stops provider speech.");
+        else this.line("[input] Usage: /stop <taskId>. To stop only the voice, use /interrupt.");
         break;
       case "/quit":
       case "/exit":
@@ -312,7 +312,7 @@ export class TerminalGatewaySession {
     this.conversation = message.conversation;
     const target = [this.provider, this.model].filter(Boolean).join(" / ") || "gateway";
     this.line(`[connection] Connected to ${singleLine(target, 240)} (protocol v${HERMES_LIVE_PROTOCOL_VERSION}).`);
-    this.line("[mode] Text-control console: keep talking while durable Hermes tasks work in the background.");
+    this.line("[mode] Keep typing while Hermes works on tasks in the background.");
     this.line(message.conversation.mode === "unbound"
       ? "[chat] This voice session is not attached to a saved Hermes chat."
       : `[chat] ${message.conversation.mode === "resume" ? "Resumed" : "Created"} ${singleLine(message.conversation.title ?? message.conversation.sessionId ?? "Hermes chat", 200)}.`);
@@ -435,7 +435,7 @@ export class TerminalGatewaySession {
         throw new Error("Gateway stop response did not match the requested task id.");
       }
       if (pending.kind === "follow_up" && message.type !== "task.accepted") {
-        throw new Error("Gateway follow-up response was not a task receipt.");
+        throw new Error("The gateway did not return the follow-up task.");
       }
       this.pendingRequests.delete(requestId!);
     }
@@ -587,7 +587,7 @@ export class TerminalGatewaySession {
       type: "task.stop",
       id,
       taskId,
-      reason: "terminal user stopped this exact Hermes task",
+      reason: "stopped from the terminal",
     })) {
       this.line(`[Hermes ${taskId}] Stop requested.`);
     }
@@ -597,7 +597,7 @@ export class TerminalGatewaySession {
     const taskId = validTaskId(taskIdInput);
     const message = messageInput.trim();
     if (!taskId || !message || message.length > MAX_TERMINAL_TEXT_CHARS) {
-      this.line("[input] Follow-up requires a valid task id and a bounded non-empty message.");
+      this.line("[input] Follow-up needs a task id and a message.");
       return;
     }
     const id = this.nextRequestId();
@@ -775,14 +775,14 @@ export class TerminalGatewaySession {
   private printHelp(): void {
     this.line(`Commands:
   <text>                 Send a text turn through the realtime gateway
-  /tasks                 Refresh the durable task inbox
+  /tasks                 List your tasks
   /status                Show local connection and task counts
   /status <taskId>       Fetch one task's current state
   /result <taskId>       Fetch one task's retained result
-  /followup <id> <text>  Start durable follow-up work from a finished task
-  /ack <taskId>          Mark that task's exact unread notification as read
+  /followup <id> <text>  Ask for more work based on a finished task
+  /ack <taskId>          Mark that task's notification as read
   /read <taskId>         Alias for /ack
-  /stop <taskId>         Stop exactly one background task
+  /stop <taskId>         Stop a task
   /interrupt             Stop provider speech/response; tasks keep running
   /quit                  Detach from the gateway; tasks keep running
   /help                  Show this help

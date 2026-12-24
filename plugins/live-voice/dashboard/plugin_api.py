@@ -498,7 +498,7 @@ async def live_websocket(ws: WebSocket) -> None:
         raise
     except _RelayProtocolError as exc:
         if exc.source == "browser":
-            await _send_session_error(ws, "invalid_message", "Live Voice accepts bounded JSON protocol messages only.")
+            await _send_session_error(ws, "invalid_message", "That message is not valid JSON or is too long.")
             await _safe_close(ws, 1008)
         else:
             await _send_session_error(ws, "gateway_protocol_error", "The Live Voice gateway returned an invalid protocol message.")

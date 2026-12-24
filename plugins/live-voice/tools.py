@@ -21,7 +21,7 @@ MAX_FIELD_CHARS = 256
 _INVALID_GATEWAY_URL_MESSAGE = (
     "HERMES_LIVE_URL must be a credential-free HTTP(S) origin without a path, query, or fragment."
 )
-_INVALID_AUTH_TOKEN_MESSAGE = "HERMES_LIVE_AUTH_TOKEN must be a bounded token without whitespace or control characters."
+_INVALID_AUTH_TOKEN_MESSAGE = "HERMES_LIVE_AUTH_TOKEN must not have spaces or control characters, and must be a normal length."
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):

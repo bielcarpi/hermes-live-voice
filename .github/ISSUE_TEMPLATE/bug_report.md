@@ -1,43 +1,21 @@
 ---
 name: Bug report
-about: Report a reproducible gateway problem
+about: Something doesn't work
 title: ""
 labels: bug
 assignees: ""
 ---
 
-## What happened?
+## What happened
 
-## Expected behavior
+## What you expected
 
-## Reproduction
+## Steps to reproduce
 
-Please include the smallest reproducible sequence and whether mock mode reproduces it.
+## Your setup
 
-## Environment
-
-- hermes-live version:
-- Node version:
-- Provider: local / Gemini / OpenAI / mock
-- Provider model:
-- Hermes version or commit:
+- Where you use it: Hermes Desktop / Hermes Webapp / Hermes Dashboard / terminal / your own app
+- Voice: local / OpenAI / Gemini
 - Operating system:
-- Install method: npm / GitHub clone / Docker
-- Client: Hermes Dashboard / browser demo / terminal / custom client
 
-## Diagnostics
-
-Include redacted output from:
-
-```sh
-hermes-live print-config
-hermes-live doctor
-```
-
-From a built source checkout, replace `hermes-live` with `node dist/cli.js`.
-
-## Logs
-
-Do not paste API keys, bearer tokens, session tokens, private audio, prompts, tool arguments, or provider credentials.
-
-## Additional context
+Run `hermes-live diagnostics` and attach the file it writes. It has versions and settings, with no logs, prompts, results, or keys.

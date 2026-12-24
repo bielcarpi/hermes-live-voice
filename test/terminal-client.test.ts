@@ -157,7 +157,7 @@ describe("TerminalGatewaySession protocol v4", () => {
 
     session.execute("/stop");
     expect(received.filter((message) => message.type === "task.stop")).toHaveLength(0);
-    expect(lines).toContain("[input] Usage: /stop <taskId>. Name the exact task; /interrupt only stops provider speech.");
+    expect(lines).toContain("[input] Usage: /stop <taskId>. To stop only the voice, use /interrupt.");
 
     session.execute("/stop task_beta");
     const stop = await waitForNextMessage(received, "task.stop");

@@ -258,7 +258,7 @@ describe("Hermes Dashboard plugin", () => {
     expect(utilities.gatewayPresentation({ reachable: true, ready: false, error: "wrong_gateway_service" }).detail)
       .toContain("hermes-live setup");
     expect(utilities.gatewayPresentation({ ready: false, error: "Hermes is offline." }).detail)
-      .toBe("Hermes is offline. Run hermes-live doctor for the exact fix.");
+      .toBe("Hermes is offline. Run hermes-live doctor to see how to fix it.");
   });
 
   it("does not offer a connection until the gateway is actually ready", () => {

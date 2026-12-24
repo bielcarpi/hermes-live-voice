@@ -1,16 +1,1 @@
-# Default owner and security-sensitive boundaries.
 * @bielcarpi
-/src/adapters/inbound/http/ @bielcarpi
-/src/adapters/outbound/hermes/ @bielcarpi
-/src/adapters/outbound/task-store/ @bielcarpi
-/src/application/live-gateway/ @bielcarpi
-/src/application/task-supervisor/ @bielcarpi
-/src/domain/tasks/ @bielcarpi
-/plugins/live-voice/ @bielcarpi
-/scripts/hermes-compatibility-smoke.mjs @bielcarpi
-/package.json @bielcarpi
-/package-lock.json @bielcarpi
-/.github/workflows/ @bielcarpi
-/SECURITY.md @bielcarpi
-/docs/security.md @bielcarpi
-/docs/releasing.md @bielcarpi

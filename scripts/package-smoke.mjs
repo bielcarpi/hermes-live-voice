@@ -48,8 +48,6 @@ try {
     "README.md",
     "LICENSE",
     ".env.example",
-    "assets/architecture.svg",
-    "assets/banner.svg",
     "assets/huggingface-realtime-entry.py",
     "assets/live-voice-desktop.jpg",
     "dist/index.js",
@@ -60,8 +58,6 @@ try {
     "docs/architecture.md",
     "docs/background-tasks.md",
     "docs/client-protocol.md",
-    "docs/live-provider-testing.md",
-    "docs/provider-compatibility-receipt-template.md",
     "docs/security.md",
     "docs/setup.md",
     "docs/ui-integration.md",
@@ -89,12 +85,9 @@ try {
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "SUPPORT.md",
     "assets/social-preview.png",
-    "assets/social-preview.svg",
+    "assets/social-preview.png",
     "docs/releasing.md",
-    "docs/roadmap.md",
-    "examples/live-workflow-transcript.md",
   ].filter((file) => files.has(file));
 
   if (sourceOnly.length > 0) {

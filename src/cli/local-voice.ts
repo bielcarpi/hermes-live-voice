@@ -319,7 +319,7 @@ Usage:
   hermes-live local uninstall  Remove the background service
   hermes-live local logs     Show recent local voice logs
   hermes-live local run      Run in the foreground for debugging
-  hermes-live local command  Print the exact pinned command without running it
+  hermes-live local command  Print the command without running it
 
 The voice server listens at HERMES_LIVE_LOCAL_URL (default ws://127.0.0.1:8765/v1/realtime).
 Normal installation is automatic through \`hermes-live setup\`. Other platforms can run any

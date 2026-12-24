@@ -1,33 +1,33 @@
 # Client Protocol
 
-Hermes Live protocol v6 is strict JSON over WebSocket:
+Clients talk to the gateway with JSON messages over a WebSocket. This is protocol version 6:
 
 ```txt
 ws://127.0.0.1:8788/v1/live
 ```
 
-Use `wss://` behind TLS for non-local clients. Protocol v4 added persisted conversation binding and durable task follow-ups. Protocol v5 added the local Hugging Face provider and final transcripts. Protocol v6 adds an explicit voice-requested microphone pause. The gateway still accepts v3-v5 clients; new clients should send v6.
+Use `wss://` if the client is on another machine. The gateway still accepts versions 3 to 5; new clients should send 6.
 
-The TypeScript schemas in `src/domain/protocol/` and the browser validator in `clients/browser/hermes-live-client.js` are the normative contract.
+The schemas in `src/domain/protocol/` are the reference. If you're building a browser app, use the [browser client](ui-integration.md) instead of writing your own.
 
 ## Authentication
 
-When `HERMES_LIVE_AUTH_TOKEN` is configured, authenticate:
+If the gateway has a `HERMES_LIVE_AUTH_TOKEN`, these need it:
 
 - `WS /v1/live`
 - `GET /ready`
 - `GET /v1/capabilities`
 - `GET|POST /v1/conversations`
 
-Server-side clients should send:
+Send it as a header:
 
 ```txt
 Authorization: Bearer <token>
 ```
 
-Direct browser WebSockets that cannot set upgrade headers may use `/v1/live?token=<token>`. Treat that URL as a secret. Production browser integrations should instead use an authenticated same-origin WebSocket relay, as the Hermes Dashboard plugin does. `GET /health` stays public for health probes.
+A browser can't set headers on a WebSocket. It can use `/v1/live?token=<token>`, but then the address is a secret. It's better to let your server open the connection, as the Hermes plugin does. `GET /health` never needs a token.
 
-## Session Negotiation
+## Start a session
 
 The first client message must be:
 
@@ -40,9 +40,9 @@ The first client message must be:
 }
 ```
 
-`conversation.mode` is `new`, `resume`, or `unbound`. New sessions accept an optional `title`; resumed sessions require the exact Hermes `sessionId`. Hermes Live resolves compressed-session lineage to its current writable tip before opening voice. Optional `profileId` and `userLabel` values are ignored unless the operator enables trusted client identity.
+`conversation.mode` is `new`, `resume`, or `unbound` (no Hermes chat). A new chat can have a `title`; to resume one, send its Hermes `sessionId`. `profileId` and `userLabel` are optional, and ignored unless the gateway trusts what clients say about themselves.
 
-On success, the server sends `session.ready` followed by one or more bounded initial/reconnect snapshot frames:
+The gateway answers with `session.ready`, then one or more task lists:
 
 ```json
 {
@@ -94,9 +94,9 @@ On success, the server sends `session.ready` followed by one or more bounded ini
 }
 ```
 
-Provider/model/audio values are negotiated, not constants. `provider` is `local`, `gemini`, `openai`, or `mock`; local voice advertises PCM16 at 24 kHz and mock mode reports audio disabled. `tasks.parallel` becomes true only when the operator enables trusted model-declared read-only scopes. Clients must not send or decode a codec that `session.ready` did not advertise.
+These values depend on the gateway's settings. `provider` is `local`, `gemini`, `openai`, or `mock`. Send and play only the audio formats listed here; `mock` has no audio. `tasks.parallel` is true only if the gateway allows read-only tasks to run together.
 
-The following snapshot shape establishes the owner's current inbox:
+The task list looks like this:
 
 ```json
 {
@@ -107,9 +107,9 @@ The following snapshot shape establishes the owner's current inbox:
 }
 ```
 
-Each frame contains at most 100 tasks. Reconnect hydration always includes every retained active task and every unread notification, even when they sit behind newer terminal history; the gateway emits additional bounded frames when necessary. `truncated: true` means older read terminal history was omitted from the recent view, not that active or unread work was dropped and not that the message contains a pagination cursor.
+Each message has up to 100 tasks, so there may be several. Together they always include every running task and every unread notification. `truncated: true` means that some older finished tasks were left out.
 
-## Conversation Messages
+## Talk
 
 Text input:
 
@@ -133,22 +133,22 @@ End a push-to-talk stream:
 { "type": "audio.end", "id": "audio_end_1" }
 ```
 
-Send `audio.end` whenever the transport stops producing microphone packets. The gateway commits buffered OpenAI audio in both client-owned and provider-VAD modes. It also prevents a late VAD event from starting a second response. Clients should still send `response.cancel` when the user interrupts playback.
+Send `audio.end` whenever the microphone stops, also when the provider detects turns by itself. Send `response.cancel` when the user interrupts an answer.
 
-For a bound session, the realtime provider calls `continue_hermes_conversation` for canonical chat turns so Hermes owns memory and history. Long or independent work uses `start_background_task`, which returns a fast receipt so voice can continue. There is deliberately no client `task.start`.
+There is no message to start a task. The user asks for it by voice or text, and the voice decides whether to answer in the chat or start a task.
 
-Server conversation events are:
+The gateway sends:
 
 - `transcript.delta` with `speaker`, `text`, and optional `final`;
 - `audio.output` with base64 data, MIME type, and optional playback correlation;
 - `input.speech_started` for OpenAI or local VAD;
 - `input.pause_requested` when the user explicitly asks the realtime model to pause listening;
 - `response.started`, `response.completed`, `response.cancelled`, and `response.failed`;
-- bounded `log` and `session.error` messages.
+- `log` and `session.error`.
 
-## Task Controls
+## Tasks
 
-All task controls require a unique request `id`. They are owner-scoped; a valid-looking task id owned by another scope is treated as not found.
+Every request needs its own `id`, and the answer carries it as `requestId`. A task that belongs to someone else is treated as if it didn't exist.
 
 List recent tasks:
 
@@ -156,17 +156,17 @@ List recent tasks:
 { "type": "task.list", "id": "list_1", "limit": 50 }
 ```
 
-The response is a correlated snapshot with `reason: "list"`. `limit` defaults to 50 and cannot exceed 100. `truncated` is true only when at least one additional recent record exists beyond the requested limit.
+The answer is a `task.snapshot` with `reason: "list"`. `limit` is 50 by default and 100 at most. `truncated` means there are more.
 
-Fetch one exact task, including retained output when completed:
+Get one task, with its full result:
 
 ```json
 { "type": "task.get", "id": "get_1", "taskId": "task_0123456789abcdef0123456789abcdef" }
 ```
 
-The response has `reason: "get"`, the same `requestId`, and zero or one task. An empty array means no task in this owner scope was found.
+The answer has `reason: "get"` and the task, or an empty list if there is no such task.
 
-Stop exactly one task:
+Stop a task:
 
 ```json
 {
@@ -177,9 +177,9 @@ Stop exactly one task:
 }
 ```
 
-A queued task can become `task.cancelled` immediately. An active task normally emits `task.stopping` and remains non-terminal until Hermes confirms completion, failure, or cancellation. A stop with an ambiguous upstream outcome becomes `task.unknown`; the gateway never stops a different task by inference.
+A queued task becomes `task.cancelled` at once. A running one sends `task.stopping` and ends when Hermes confirms it. If the gateway can't tell whether it stopped, you get `task.unknown`.
 
-Start a durable follow-up after a task reaches any terminal state:
+Ask for more work based on a finished task:
 
 ```json
 {
@@ -191,11 +191,11 @@ Start a durable follow-up after a task reaches any terminal state:
 }
 ```
 
-The new task is an independent Hermes worker seeded with the selected task's bounded retained result. Its `task.accepted` event carries `kind: "follow_up"`, `parentTaskId`, and `rootTaskId`. Follow-ups preserve explicit lineage; they do not reuse the original worker's hidden process or tool-call history.
+This starts a new task that gets the old one's result. Its `task.accepted` has `kind: "follow_up"`, `parentTaskId`, and `rootTaskId`.
 
-## Task Lifecycle
+## Task updates
 
-Lifecycle events have a stable `taskId`, a positive per-task `sequence`, and `occurredAt` in Unix milliseconds. Examples:
+Each update has the `taskId`, a `sequence` that goes up with every change to that task, and `occurredAt` in Unix milliseconds. For example:
 
 ```json
 {
@@ -233,7 +233,7 @@ Lifecycle events have a stable `taskId`, a positive per-task `sequence`, and `oc
 }
 ```
 
-The lifecycle types are:
+The types are:
 
 - `task.accepted`
 - `task.started`
@@ -244,30 +244,19 @@ The lifecycle types are:
 - `task.cancelled`
 - `task.unknown`
 
-Public snapshots use states `accepted`, `queued`, `running`, `stopping`, `completed`, `failed`, `cancelled`, or `unknown`. While a task runs, `task.progress` may include the sanitized tool name and a bounded preview with obvious credential patterns redacted. Internal Hermes run ids, raw SSE events, reasoning, full tool arguments/output, and approval identities are never exposed. Treat activity previews as sensitive task content: commands and ordinary paths can still be visible to authenticated owner clients.
+In a task list, `state` is `accepted`, `queued`, `running`, `stopping`, `completed`, `failed`, `cancelled`, or `unknown`. `task.progress` can include the name of the tool Hermes is using and a short preview of the command. Anything that looks like a key is removed, but paths and commands aren't, so treat it as private.
 
-List/reconnect snapshots omit full completed output and mark it truncated from that view; use `task.get` for retained output. A connected owner also receives bounded output on the live `task.completed` event.
+Task lists have a summary, not the full result. Use `task.get` for that. Connected clients also get it in `task.completed`.
 
-## Ordering And Reconnect
+## Order and reconnecting
 
-`sequence` is monotonic within one task, not a global cursor. Task delivery has two independent per-task revision channels:
+`sequence` counts changes to one task, not to all of them. Keep two things for each task: its state, from `task.snapshot` and the task updates, and its notification, from `task.notification`. Both can carry the same `sequence` and arrive in either order, so track the latest one for each separately. Ignore anything older than what you have.
 
-- Lifecycle state comes from `task.snapshot` and lifecycle events. Retain its latest sequence and content by `taskId`.
-- Notification state comes from `task.notification`. Retain its latest sequence, `notificationId`, and acknowledgement state by `taskId`; a later revision can acknowledge the same notification or replace a superseded notice with a new identity.
-
-A lifecycle event and `task.notification` may intentionally carry the same `(taskId, sequence)`. They are complementary projections, not duplicates, and either can arrive first. A client must not use one shared last-sequence gate that discards the second projection.
-
-Within each channel, accept a newer sequence and treat an exact equal-sequence replay as idempotent. Conflicting content repeated at the same sequence in the same channel is a protocol error and must fail closed. Then:
-
-1. key task state by `taskId` while retaining separate lifecycle and notification revisions;
-2. clear stale cached active state on the first reconnect frame, then merge every bounded reconnect frame by task id;
-3. never infer task cancellation from socket closure.
-
-The shared browser client implements these rules. Task execution continues when a client or provider disconnects. Gateway-restart recovery is possible only while the upstream Hermes process still knows the persisted run id; see [Durable Background Tasks](background-tasks.md#persistence-and-recovery).
+When you reconnect, clear your list of running tasks at the first `task.snapshot`, then add every one that follows. Closing the connection never cancels a task. The browser client does all of this for you.
 
 ## Notifications
 
-Terminal outcomes produce a durable owner-scoped notification:
+When a task ends, you get a notification:
 
 ```json
 {
@@ -286,7 +275,7 @@ Terminal outcomes produce a durable owner-scoped notification:
 }
 ```
 
-Kinds are `completed`, `failed`, `cancelled`, and `unknown`. Acknowledge only the exact unread notification currently presented:
+`kind` is `completed`, `failed`, `cancelled`, or `unknown`. Mark it as read:
 
 ```json
 {
@@ -297,11 +286,11 @@ Kinds are `completed`, `failed`, `cancelled`, and `unknown`. Acknowledge only th
 }
 ```
 
-The response is another `task.notification` carrying `requestId: "ack_1"` and `acknowledged: true`. A spoken announcement and a UI acknowledgement are separate: speech is best-effort, while notification state is durable. If an `unknown` task later re-enters recovery, the gateway sends the old notification identity with `acknowledged: true` to withdraw that superseded notice before publishing any later terminal notification.
+The answer is the same notification with `acknowledged: true`. Hearing the spoken notice doesn't mark it as read. If the gateway later finds out what happened to an `unknown` task, it marks the old notification as read and sends a new one.
 
-## Speech Interruption Versus Task Stop
+## Interrupt, pause, disconnect
 
-Cancel the current provider response without touching tasks:
+Stop the current answer. Tasks keep running:
 
 ```json
 {
@@ -316,27 +305,27 @@ Cancel the current provider response without touching tasks:
 }
 ```
 
-OpenAI uses the optional truncation metadata to keep provider conversation history aligned with what the user actually heard. Local voice cancels through the upstream generation scope without truncation. Gemini handles speech interruption through live audio activity and does not expose an equivalent direct cancel event.
+`truncate` tells OpenAI how much of the answer the user heard. Local voice ignores it. Gemini has no cancel message; it stops when it hears the user talk.
 
-When the user explicitly asks to pause or mute listening, a protocol v6 provider may call `pause_voice_input`. The gateway sends:
+If the user asks the voice to stop listening, the gateway sends:
 
 ```json
 { "type": "input.pause_requested", "reason": "voice_command" }
 ```
 
-Clients should stop microphone capture with `endTurn: false` and keep playback, the WebSocket, and all background tasks alive. Resume must stay a visible client action: a paused microphone cannot hear a voice command.
+Stop the microphone with `endTurn: false` and leave everything else running. Show a button to turn it back on, because a muted microphone can't hear the user ask.
 
-Detach cleanly:
+Disconnect:
 
 ```json
 { "type": "session.close", "id": "close_1", "detach": true }
 ```
 
-An ordinary WebSocket close has the same task-lifetime rule: background work remains server-owned. Only `task.stop` cancels a task.
+Closing the WebSocket does the same. Only `task.stop` stops a task.
 
-## Browser Client
+## Browser client
 
-`hermes-live-voice/browser` is the framework-independent client used by the Dashboard integration and by host applications that implement their own authenticated browser surface:
+`hermes-live-voice/browser` works with any framework or none:
 
 ```js
 import { HermesLiveAudio, HermesLiveClient } from "hermes-live-voice/browser";
@@ -362,7 +351,7 @@ await client.connect();
 client.sendText("Inspect this repository while we discuss the next task");
 ```
 
-Task methods return their generated request id:
+Task methods return the request id:
 
 ```js
 client.listTasks({ limit: 50 });
@@ -372,21 +361,21 @@ client.stopTask(taskId, "user cancelled");
 client.acknowledgeNotification(taskId, notificationId);
 ```
 
-`sendAudio()` emits `audio.dropped` if browser input backpressure is exceeded. `HermesLiveAudio` buffers up to two minutes of output by default. It emits one detailed `audio.dropped` event if a response exceeds the configured duration or frame limit. Unknown future server types emit `unknownmessage`; malformed known messages close the connection rather than corrupt local state.
+If audio arrives faster than it can be played or sent, the client emits `audio.dropped`. It keeps up to two minutes of audio to play. A message type it doesn't know emits `unknownmessage`; a malformed one closes the connection.
 
-## HTTP Readiness And Capabilities
+## HTTP
 
-`GET /ready` reports gateway, Hermes, provider, and task-store readiness. A healthy response does not open a live provider session; `checks.realtime.sessionChecked` remains `false`.
+`GET /ready` says whether the gateway, Hermes, the voice provider and the task file are ready. It doesn't open a voice session.
 
-`GET /v1/capabilities` reports protocol version, audio contract, task persistence/admission limits, disconnect continuation, restart semantics, ambiguity fencing, and feature flags. `hermes_approval` and `hermes_approval_ui` are false; the advertised fallback is deny-all then stop.
+`GET /v1/capabilities` lists the protocol version, audio formats, task limits, and features.
 
-`GET /v1/conversations?limit=20&offset=0` lists persisted Hermes sessions and `POST /v1/conversations` with optional JSON `{ "title": "Voice planning" }` creates one. Both use the same HTTP authentication as readiness. A Dashboard relay should keep the shared bearer server-side.
+`GET /v1/conversations?limit=20&offset=0` lists Hermes chats. `POST /v1/conversations` creates one, with an optional `{ "title": "Voice planning" }`.
 
-## Limits And Errors
+## Errors
 
-Protocol fields are bounded before dispatch: ids, identity strings, reasons, MIME types, text, audio, task snapshots, results, usage, notifications, logs, and provider messages all have hard ceilings. PCM input must declare one integer sample rate between 8,000 and 192,000 Hz. Browser audio currently supports PCM16; it rejects G.711 output rather than misdecoding it.
+Every field has a maximum size. Microphone audio is PCM16 at a sample rate between 8,000 and 192,000 Hz.
 
-Errors use:
+An error looks like this:
 
 ```json
 {
@@ -398,4 +387,4 @@ Errors use:
 }
 ```
 
-When a request has an `id`, validation or state failures echo it as `requestId`. Clients should show the bounded public message and use gateway logs for private diagnostics.
+`requestId` is there when the error answers one of your requests. `message` is safe to show to the user.

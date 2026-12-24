@@ -310,31 +310,31 @@ Options:
   if (command === "terminal" || command === "chat") {
     return `hermes-live terminal [--new | --resume <sessionId> | --unbound]
 
-Open a persistent headless conversation and task inbox. The default starts a
-new Hermes chat. Leaving the terminal detaches without cancelling tasks.`;
+Chat with Hermes and follow your tasks as text. The default starts a new Hermes
+chat. Leaving the terminal doesn't stop your tasks.`;
   }
   if (command === "client") {
     return `hermes-live client "<request>"
 
-Send one text request through the configured realtime gateway. If it delegates
-work, wait for that exact background task while unrelated tasks keep running.`;
+Send one request and print the answer. If it starts a background task, wait for
+that task.`;
   }
   if (command === "check") {
     return `hermes-live check
 
-Print machine-readable gateway, Hermes, task-store, and provider readiness.`;
+Print whether the gateway, Hermes, the task file, and the voice provider are ready, as JSON.`;
   }
   if (command === "provider-smoke" || command === "check-live-provider") {
     return `hermes-live provider-smoke [--functional]
 
 Open and cleanly close a real session with the configured voice provider.
---functional also verifies task delegation and a spoken receipt. It uses a
-synthetic task result and does not start a Hermes worker.`;
+--functional also starts a task and checks that the answer is spoken. The task
+is a made-up one, so Hermes does no work.`;
   }
   if (command === "print-config") {
     return `hermes-live print-config
 
-Print the resolved configuration with credentials and URL path/query data redacted.`;
+Print the settings in use, without keys.`;
   }
   if (command === "serve" || command === "dev") {
     return `hermes-live serve
@@ -355,39 +355,36 @@ function positiveInt(value: string | undefined, fallback: number): number {
 }
 
 function printHelp(): void {
-  console.log(`hermes-live — real-time voice control for Hermes Agent
+  console.log(`hermes-live — talk to Hermes Agent while it works
 
-Quick start:
-  hermes-live setup
-  Hermes Desktop/Webapp     Turn on Live Voice in Hermes Market → Plugins, then press it in a chat
+Start here:
+  hermes-live setup         Choose a voice and install everything
+  Then turn on Live Voice in Hermes Market → Plugins, open a chat, and press the button.
 
-Everyday commands:
-  hermes-live setup         Configure, verify, and start everything
-  hermes-live launch-check  Prove the real v1 voice, plugin, gateway, and worker path
-  hermes-live upgrade       Reconcile an updated npm package
-  hermes-live doctor        Diagnose the installation and print exact fixes
-  hermes-live diagnostics   Write a private, redacted support bundle
-  hermes-live terminal      Open a new headless chat and task inbox
-  hermes-live terminal --resume <sessionId>
+When something is wrong:
+  hermes-live doctor        Check each part and print how to fix it
+  hermes-live launch-check  Try the plugin, gateway, voice, and a real Hermes task
+  hermes-live diagnostics   Write a file for a bug report, without logs or keys
 
-Operations:
+After you update the npm package:
+  hermes-live upgrade       Update the plugin and the background services
+
+Background services:
   hermes-live service <status|restart|logs|stop|start|uninstall>
   hermes-live local <status|restart|logs|stop|start|uninstall>
-  hermes-live check         Check Hermes and provider readiness
-  hermes-live launch-check  Check provider connection, gateway, and Hermes worker
-  hermes-live provider-smoke  Open and close a real provider session
-  hermes-live print-config  Show resolved settings with secrets redacted
 
-Advanced:
-  hermes-live serve         Run the gateway in the foreground
-  hermes-live client "..."  Submit one prompt and wait for its exact task
-  hermes-live tasks --help  Offline task recovery
+Other commands:
+  hermes-live terminal      Text chat with background tasks (--resume <sessionId>)
+  hermes-live client "..."  Send one request and wait for the answer
+  hermes-live check         Check that Hermes and the voice provider are ready
+  hermes-live provider-smoke  Open and close a real voice session
+  hermes-live print-config  Show the settings in use, without keys
+  hermes-live tasks --help  Unblock tasks after a crash
   hermes-live plugin <status|install|path>
+  hermes-live serve         Run the gateway in this terminal
 
-Setup manages the normal local Hermes bridge, its private credential, the
-Hermes plugin, and user services automatically. It prompts only for a
-hosted voice-provider key when one is needed. Run \`hermes-live setup --help\`
-for deployment flags or see https://github.com/bielcarpi/hermes-live-voice.
+Run \`hermes-live setup --help\` for options, or see
+https://github.com/bielcarpi/hermes-live-voice
 `);
 }
 
@@ -736,7 +733,7 @@ function parseTextClientServerMessage(raw: WebSocket.RawData): ServerMessage {
   try {
     return parseProtocolServerMessage(value);
   } catch {
-    throw new Error(`Gateway ${message.type} did not match the bounded protocol-v${HERMES_LIVE_PROTOCOL_VERSION} schema.`);
+    throw new Error(`Gateway ${message.type} is not a valid protocol v${HERMES_LIVE_PROTOCOL_VERSION} message.`);
   }
 }
 
@@ -749,7 +746,7 @@ function requiredString(
 ): string {
   const value = message[field];
   if (typeof value !== "string" || (!allowEmpty && !value) || value.length > maxChars) {
-    throw new Error(`Gateway ${type} ${field} must be ${allowEmpty ? "a" : "a non-empty"} bounded string.`);
+    throw new Error(`Gateway ${type} ${field} must be ${allowEmpty ? "a" : "a non-empty"} string of allowed length.`);
   }
   return value;
 }

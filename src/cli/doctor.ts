@@ -489,7 +489,7 @@ export async function runDoctorCommand(args: string[]): Promise<void> {
 export function printDoctorHelp(): void {
   console.log(`hermes-live doctor
 
-Check the complete Hermes Live Voice installation and print exact fixes.
+Check each part of Hermes Live Voice and print how to fix what is wrong.
 
 Options:
   --provider-smoke        Open and close a real provider session
