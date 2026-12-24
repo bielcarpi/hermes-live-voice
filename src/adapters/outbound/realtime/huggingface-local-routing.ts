@@ -164,6 +164,8 @@ const NOT_A_REQUEST = new Set((
 
 function isRequest(text: string): boolean {
   const request = text.replace(/^[¿¡\s]+/u, "").replace(REQUEST_OPENING, "");
+  // "Do the release check" and "have a look" are requests. "Do you…" and "have you…" are questions.
+  if (/^(?:do\s+(?!(?:you|we|i|they|people|these|those|any|not)\b)|have\s+a\s)/iu.test(request)) return true;
   const firstWord = /^[\p{L}·'’-]+/u.exec(request)?.[0].toLocaleLowerCase().replaceAll("’", "'");
   if (firstWord === undefined || NOT_A_REQUEST.has(firstWord)) return false;
   const beforeApostrophe = firstWord.split("'")[0]!; // "there's", "that'll"
