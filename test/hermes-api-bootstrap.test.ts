@@ -109,6 +109,17 @@ describe("Hermes API bootstrap", () => {
     expect(await readPluginGatewayUrl(hermesHome)).toBe("https://voice.example.com");
   });
 
+  it.each([
+    ["HERMES_LIVE_URL=\nTELEGRAM_BOT_TOKEN=123:secret\n", "http://127.0.0.1:8788"],
+    ["HERMES_LIVE_URL=http://127.0.0.1:8790 # the second gateway\n", "http://127.0.0.1:8790"],
+    ["HERMES_LIVE_URL='http://127.0.0.1:8790/' # quoted\n", "http://127.0.0.1:8790/"],
+    ["# HERMES_LIVE_URL=http://127.0.0.1:8790\n", "http://127.0.0.1:8788"],
+  ])("reads the gateway's address from %j", async (source, expected) => {
+    const hermesHome = await temporaryDirectory();
+    await writeFile(join(hermesHome, ".env"), source, { mode: 0o600 });
+    expect(await readPluginGatewayUrl(hermesHome)).toBe(expected.replace(/\/$/u, ""));
+  });
+
   it("uses an explicit Hermes profile home", () => {
     expect(resolveHermesHome("/users/example", { HERMES_HOME: "/profiles/work" }))
       .toBe("/profiles/work");

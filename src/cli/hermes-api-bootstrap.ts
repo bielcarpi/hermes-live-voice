@@ -59,7 +59,7 @@ export async function ensurePluginEnvironment(
   return updateHermesEnvironment(hermesHome, (source) => {
     const configured = pluginGatewayUrl(source);
     // Someone pointed this Hermes at a gateway on another machine. Leave it.
-    if (configured && configured !== gateway.url && !isLoopbackUrl(configured)) return {};
+    if (configured && configured !== gateway.url && isRemoteUrl(configured)) return {};
     return {
       ...(configured || gateway.url !== PLUGIN_DEFAULT_GATEWAY_URL ? { HERMES_LIVE_URL: gateway.url } : {}),
       ...(gateway.authToken ? { HERMES_LIVE_AUTH_TOKEN: gateway.authToken } : {}),
@@ -74,13 +74,16 @@ export async function readPluginGatewayUrl(hermesHome: string): Promise<string> 
 }
 
 function pluginGatewayUrl(source: string): string | undefined {
-  const value = /^\s*(?:export\s+)?HERMES_LIVE_URL\s*=\s*(.*?)\s*$/mu.exec(source)?.[1];
-  return value?.replace(/^(["'])(.*)\1$/u, "$2").replace(/\/$/u, "");
+  const line = source.split(/\r?\n/u)
+    .map((raw) => /^\s*(?:export\s+)?HERMES_LIVE_URL\s*=(.*)$/u.exec(raw)?.[1]?.trim())
+    .find((value) => value !== undefined);
+  const value = /^(["'])(.*?)\1/u.exec(line ?? "")?.[2] ?? line?.replace(/(?:^|\s)#.*$/u, "").trim();
+  return value?.replace(/\/$/u, "");
 }
 
-function isLoopbackUrl(value: string): boolean {
+function isRemoteUrl(value: string): boolean {
   try {
-    return isLoopbackHostname(new URL(value).hostname);
+    return !isLoopbackHostname(new URL(value).hostname);
   } catch {
     return false;
   }

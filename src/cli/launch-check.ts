@@ -10,6 +10,7 @@ import { errorToMessage } from "../domain/error-message.js";
 import { gatewayOrigin, probeGatewayReadiness } from "./gateway-probe.js";
 import {
   foreignPluginMessage,
+  PLUGIN_ID,
   pluginInstallStatus,
   type PluginInstallStatus,
 } from "./plugin-installer.js";
@@ -182,7 +183,8 @@ async function checkedPlugin(
   const version = await (dependencies.pluginVersion ?? readInstalledPluginVersion)(status.target);
   if (version !== PACKAGE_VERSION) {
     throw new Error(
-      `The installed Hermes plugin is ${version ? `v${version}` : "missing a version"}; package is v${PACKAGE_VERSION}. Run \`hermes-live upgrade\`.`,
+      `The installed Hermes plugin is ${version ? `v${version}` : "missing a version"}; package is v${PACKAGE_VERSION}. `
+        + `Run \`${status.managedByHermes ? `hermes plugins update ${PLUGIN_ID}` : "hermes-live upgrade"}\`.`,
     );
   }
   return { installed: true, version, path: status.target };

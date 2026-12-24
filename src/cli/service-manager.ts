@@ -1,5 +1,5 @@
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, open, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { managedConfigPath } from "./managed-config.js";
@@ -260,6 +260,7 @@ async function installService(options: ResolvedServiceOptions): Promise<void> {
   const definition = options.platform === "launchd"
     ? renderLaunchdServiceDefinition(options)
     : renderSystemdServiceDefinition(options);
+  const previous = await readFile(definitionPath, "utf8").catch(() => undefined);
   await writeFile(definitionPath, definition, { encoding: "utf8", mode: 0o600 });
   await chmod(definitionPath, 0o600);
 
@@ -270,7 +271,8 @@ async function installService(options: ResolvedServiceOptions): Promise<void> {
   } else {
     const reload = await options.runner("systemctl", ["--user", "daemon-reload"]);
     if (reload.code !== 0) {
-      await rm(definitionPath, { force: true });
+      if (previous === undefined) await rm(definitionPath, { force: true });
+      else await writeFile(definitionPath, previous, { encoding: "utf8", mode: 0o600 });
       throw new Error(
         `systemd can't run a background service for this user (${reload.stderr.trim() || `exit code ${reload.code}`}). `
         + "Run `hermes-live setup --no-service`, then start the gateway with `hermes-live serve`.",

@@ -102,9 +102,15 @@ async function inspectPluginGatewayUrl(hermesHome: string, config: AppConfig): P
   return [warn(
     "plugin-gateway",
     "Gateway address in Hermes",
-    `Hermes connects to ${configured}, but this gateway is at ${gateway}.`,
+    `Hermes connects to ${printableOrigin(configured)}, but this gateway is at ${gateway}.`,
     `Run \`hermes-live setup\`, or set HERMES_LIVE_URL in ${shortHome(join(hermesHome, ".env"))}.`,
   )];
+}
+
+/** The setting is typed by hand and the report gets shared, so print an address and nothing else. */
+function printableOrigin(value: string): string {
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  return url && /^https?:$/u.test(url.protocol) ? url.origin : "an address that isn't valid";
 }
 
 export async function runDoctor(

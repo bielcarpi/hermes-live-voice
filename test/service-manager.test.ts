@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   LOCAL_VOICE_SERVICE_LABEL,
@@ -130,6 +130,26 @@ describe("service manager", () => {
     expect(status).toMatchObject({ platform: "systemd", installed: true, running: true });
     expect(calls).toContainEqual(["systemctl", ["--user", "daemon-reload"]]);
     expect(calls).toContainEqual(["systemctl", ["--user", "enable", SERVICE_LABEL]]);
+  });
+
+  it("leaves the service that was there when systemd can't be reached", async () => {
+    const home = await temporaryHome();
+    const unit = join(home, ".config", "systemd", "user", `${SERVICE_LABEL}.service`);
+    await mkdir(dirname(unit), { recursive: true });
+    await writeFile(unit, "[Unit]\nDescription=before\n");
+    const install = () => runServiceAction("install", {
+      home,
+      platform: "linux",
+      nodePath: "/usr/bin/node",
+      cliPath: "/opt/hermes-live/dist/cli.js",
+      runner: fakeRunner([], (command, args) => ({ ...result(command, args, 1), stderr: "Failed to connect to bus" })),
+    });
+
+    await expect(install()).rejects.toThrow("systemd");
+    expect(await readFile(unit, "utf8")).toBe("[Unit]\nDescription=before\n");
+    await rm(unit);
+    await expect(install()).rejects.toThrow("systemd");
+    await expect(readFile(unit)).rejects.toThrow(/ENOENT/u);
   });
 
   it("says how to run the gateway when there is no systemd", async () => {
