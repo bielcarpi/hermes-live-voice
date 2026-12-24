@@ -32,7 +32,7 @@ A follow-up starts a new task that gets the result of a finished one. It's a new
 | What stopped | What happens |
 | --- | --- |
 | Voice, the window, or the voice provider | Nothing. Tasks keep running |
-| The gateway | It reads its list from disk and picks up running tasks where they are. Queued tasks start when you next open voice |
+| The gateway | It reads its list from disk and picks up running tasks where they are. Queued tasks start on their own |
 | Hermes | Running tasks are lost. They show as `failed` with a note that Hermes restarted, or as `unknown` if Hermes no longer knows them |
 
 A task that failed this way may have done part of its work. Check before you run it again.

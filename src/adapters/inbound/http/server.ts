@@ -404,9 +404,15 @@ async function handleHttp(
     json(req, res, 200, { status: "ok", service: HERMES_LIVE_SERVICE_ID });
     return;
   }
-  if (requiresHttpAuth(url.pathname) && !isAuthorized(req, options.config, url, { allowQueryToken: false })) {
-    json(req, res, 401, { status: "unauthorized" });
-    return;
+  if (requiresHttpAuth(url.pathname)) {
+    if (!isRequestHostAllowed(req, options.config)) {
+      json(req, res, 403, { status: "forbidden" });
+      return;
+    }
+    if (!isAuthorized(req, options.config, url, { allowQueryToken: false })) {
+      json(req, res, 401, { status: "unauthorized" });
+      return;
+    }
   }
   if (url.pathname === "/ready") {
     if (!isGetOrHead(req)) {
@@ -608,6 +614,21 @@ function requiresHttpAuth(pathname: string): boolean {
     || pathname === "/v1/conversations"
     || pathname === "/v1/tasks"
     || TASK_PATH.test(pathname);
+}
+
+/**
+ * Without a token, a gateway on localhost trusts whoever can reach it. A website
+ * can point its own domain at 127.0.0.1 (DNS rebinding), so the name must be ours.
+ */
+function isRequestHostAllowed(req: IncomingMessage, config: AppConfig): boolean {
+  const { authToken, host, allowOrigin } = config.server;
+  if (authToken || !isLoopbackHostname(host) || allowOrigin === "*") return true;
+  const requestHost = parseHttpHost(req.headers.host, "http:")?.hostname;
+  if (requestHost === undefined) return false;
+  // Hermes in Docker reaches this computer as host.docker.internal.
+  return isLoopbackHostname(requestHost)
+    || requestHost === "host.docker.internal"
+    || (allowOrigin !== undefined && parseBrowserOrigin(allowOrigin)?.hostname === requestHost);
 }
 
 function isBrowserOriginAllowed(req: IncomingMessage, config: AppConfig): boolean {

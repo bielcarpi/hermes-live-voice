@@ -25,6 +25,8 @@ A browser can pass the token as `?token=` if there is no other way. That address
 
 `GET /health` answers without a token. Everything else needs it.
 
+On your own computer you don't need a token. The gateway then only answers when it's called `localhost`, `127.0.0.1` or `host.docker.internal`, so a website can't reach it by pointing its own domain at your computer.
+
 **The token isn't a user account.** Everyone who has it shares the same tasks and the same Hermes memory. `HERMES_LIVE_TRUST_CLIENT_IDENTITY=true` lets clients say who they are, but nothing checks it. For several users, run one gateway and one Hermes for each.
 
 ## What the voice can do

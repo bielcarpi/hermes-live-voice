@@ -18,6 +18,7 @@ If the gateway has a `HERMES_LIVE_AUTH_TOKEN`, these need it:
 - `GET /ready`
 - `GET /v1/capabilities`
 - `GET|POST /v1/conversations`
+- `GET /v1/tasks`, `GET /v1/tasks/<taskId>` and `POST /v1/tasks/<taskId>/stop`
 
 Send it as a header:
 
@@ -370,6 +371,10 @@ If audio arrives faster than it can be played or sent, the client emits `audio.d
 `GET /v1/capabilities` lists the protocol version, audio formats, task limits, and features.
 
 `GET /v1/conversations?limit=20&offset=0` lists Hermes chats. `POST /v1/conversations` creates one, with an optional `{ "title": "Voice planning" }`.
+
+`GET /v1/tasks?limit=20` lists the tasks, working ones first. `GET /v1/tasks/<taskId>` gives one with its full result, and `POST /v1/tasks/<taskId>/stop` stops it. They work without a voice session.
+
+A gateway on localhost without a token answers these only when it's called `localhost`, `127.0.0.1` or `host.docker.internal`. Any other `Host` gets a 403, unless it's the one in `HERMES_LIVE_ALLOW_ORIGIN`.
 
 ## Errors
 

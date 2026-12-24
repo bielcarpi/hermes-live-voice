@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { Server as HttpServer } from "node:http";
+import { Server as HttpServer, get as httpGet } from "node:http";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -332,6 +332,31 @@ describe("HTTP server", () => {
     expect(await status(`${server.url}/v1/tasks/nonsense`)).toBe(404);
     expect(await status(`${server.url}/v1/tasks?limit=0`)).toBe(400);
     expect(taskSupervisor.stop).toHaveBeenCalledOnce();
+  });
+
+  it("answers only to its own name when it has no token", async () => {
+    const start = async (overrides: Parameters<typeof testConfig>[0] = {}) => {
+      const server = await startServer({
+        config: testConfig(overrides),
+        hermes: fakeHermes(),
+        liveModel: new MockLiveAdapter(),
+        logger: fakeLogger(),
+      });
+      openServers.push(server);
+      return Number(new URL(server.url).port);
+    };
+    const port = await start();
+    // A page on a domain that its owner has pointed at 127.0.0.1.
+    for (const path of ["/ready", "/v1/capabilities", "/v1/conversations", "/v1/tasks"]) {
+      expect(await statusWithHost(port, path, `evil.example:${port}`)).toBe(403);
+    }
+    expect(await statusWithHost(port, "/health", "evil.example")).toBe(200);
+    for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`, `host.docker.internal:${port}`]) {
+      expect(await statusWithHost(port, "/v1/capabilities", host)).toBe(200);
+    }
+    const proxied = await start({ server: { allowOrigin: "https://voice.example.com" } });
+    expect(await statusWithHost(proxied, "/v1/capabilities", "voice.example.com")).toBe(200);
+    expect(await statusWithHost(proxied, "/v1/capabilities", "evil.example")).toBe(403);
   });
 
   it("keeps approvals fail-closed even when Hermes advertises targeted responses", async () => {
@@ -1065,4 +1090,14 @@ function fakeLogger(): Logger {
     warn: vi.fn(),
     error: vi.fn(),
   };
+}
+
+/** fetch doesn't let a test choose the Host header. */
+function statusWithHost(port: number, path: string, host: string): Promise<number | undefined> {
+  return new Promise((resolve, reject) => {
+    httpGet({ host: "127.0.0.1", port, path, headers: { host } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on("error", reject);
+  });
 }
