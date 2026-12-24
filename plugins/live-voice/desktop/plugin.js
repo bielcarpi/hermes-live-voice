@@ -2403,7 +2403,7 @@ var TASK_STATE_LABELS = {
   stopping: "Stopping",
   completed: "Completed",
   failed: "Failed",
-  cancelled: "Cancelled",
+  cancelled: "Stopped",
   unknown: "Check status"
 };
 function clamp(text, maximum = 300) {
@@ -2851,7 +2851,7 @@ function VoiceStrip({ voice }) {
           size: "xs",
           "aria-expanded": view.tasksOpen,
           onClick: () => voice.update({ tasksOpen: !view.tasksOpen }),
-          children: `Tasks · ${activeCount} running${unreadCount ? ` · ${unreadCount} new` : ""}`
+          children: ["Tasks", activeCount ? `${activeCount} running` : "", unreadCount ? `${unreadCount} new` : ""].filter(Boolean).join(" · ")
         }
       ) : null,
       connected && view.speaking ? /* @__PURE__ */ jsx(Button, { type: "button", variant: "ghost", size: "xs", onClick: () => voice.interrupt(), children: "Interrupt" }) : null,

@@ -304,13 +304,13 @@ function notificationMessage(record: TaskRecord, kind: TaskNotification["kind"])
   const title = record.title.slice(0, PUBLIC_TITLE_CHARS);
   switch (kind) {
     case "completed":
-      return `“${title}” completed.`;
+      return `“${title}” is done.`;
     case "failed":
       return record.error === TASK_INTERRUPTED_ERROR
         ? `“${title}” didn't finish because Hermes restarted.`
         : `“${title}” failed.`;
     case "cancelled":
-      return `“${title}” was cancelled.`;
+      return `“${title}” was stopped.`;
     case "unknown":
       return `Hermes lost track of “${title}”. Check whether it finished.`;
   }

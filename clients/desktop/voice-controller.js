@@ -21,7 +21,7 @@ export const TASK_STATE_LABELS = {
   stopping: "Stopping",
   completed: "Completed",
   failed: "Failed",
-  cancelled: "Cancelled",
+  cancelled: "Stopped",
   unknown: "Check status",
 };
 

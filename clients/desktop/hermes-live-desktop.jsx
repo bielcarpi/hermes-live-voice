@@ -132,7 +132,7 @@ function VoiceStrip({ voice }) {
               aria-expanded={view.tasksOpen}
               onClick={() => voice.update({ tasksOpen: !view.tasksOpen })}
             >
-              {`Tasks · ${activeCount} running${unreadCount ? ` · ${unreadCount} new` : ""}`}
+              {["Tasks", activeCount ? `${activeCount} running` : "", unreadCount ? `${unreadCount} new` : ""].filter(Boolean).join(" · ")}
             </Button>
           ) : null}
           {connected && view.speaking ? (
