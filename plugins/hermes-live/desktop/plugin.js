@@ -2393,6 +2393,7 @@ var PLUGIN_ID = "hermes-live";
 var ACTIVE_TASK_STATES2 = /* @__PURE__ */ new Set(["accepted", "queued", "running", "stopping"]);
 var LIVE_CONNECTIONS = /* @__PURE__ */ new Set(["connecting", "starting", "ready", "closing"]);
 var STATUS_REFRESH_MS = 15e3;
+var RUNNING_TASKS_REFRESH_MS = 3e3;
 var MAX_LISTED_TASKS = 12;
 var TASK_STATE_LABELS = {
   accepted: "Accepted",
@@ -2433,6 +2434,19 @@ function gatewayProblem(status) {
     return status.provider === "local" ? "Local voice is not ready. Run `hermes-live local restart`, then `hermes-live doctor`." : `${status.error || "The voice provider or Hermes bridge is not ready."} Run \`hermes-live doctor\`.`;
   }
   return "";
+}
+function currentTasks({ snapshot, tasks }) {
+  if (snapshot.connection === "ready" || snapshot.connection === "closing") return snapshot;
+  return {
+    activeTasks: tasks.filter((task) => ACTIVE_TASK_STATES2.has(task.state)),
+    recentTasks: tasks.filter((task) => !ACTIVE_TASK_STATES2.has(task.state)),
+    unreadNotifications: []
+  };
+}
+function finishedText(task) {
+  if (task.state === "completed") return ["success", `“${task.title}” is done.`];
+  if (task.state === "cancelled") return ["neutral", `“${task.title}” was stopped.`];
+  return ["danger", `“${task.title}”: ${task.error?.message ?? "Hermes did not finish this task."}`];
 }
 function taskItems(snapshot) {
   const tasks = /* @__PURE__ */ new Map();
@@ -2487,10 +2501,14 @@ var VoiceController = class {
       busy: "",
       notice: null,
       pending: [],
+      tasks: [],
       tasksOpen: false
     });
     this.listen();
     ctx.setInterval(() => void this.refreshStatus(), STATUS_REFRESH_MS);
+    ctx.setInterval(() => {
+      if (this.state.get().tasks.some((task) => ACTIVE_TASK_STATES2.has(task.state))) void this.refreshTasks();
+    }, RUNNING_TASKS_REFRESH_MS);
     ctx.onDispose(host.state.focusedStoredSessionId.listen((sessionId) => this.followChat(sessionId)));
     ctx.onDispose(() => void this.dispose());
     void this.refreshStatus();
@@ -2508,6 +2526,28 @@ var VoiceController = class {
     } catch (error) {
       this.update({ status: { reachable: false, error: errorText(error, "Live Voice is unavailable.") } });
     }
+    if (this.state.get().status.reachable) await this.refreshTasks();
+  }
+  get voiceReady() {
+    return this.client.getSnapshot().connection === "ready";
+  }
+  // Tasks outlive the voice session, so follow them over HTTP while voice is off.
+  async refreshTasks() {
+    if (this.voiceReady) return;
+    let tasks;
+    try {
+      ({ tasks } = await this.ctx.rest("/tasks"));
+    } catch {
+      return;
+    }
+    if (this.voiceReady || !Array.isArray(tasks)) return;
+    const previous = new Map(this.state.get().tasks.map((task) => [task.taskId, task]));
+    const finished = tasks.find((task) => !ACTIVE_TASK_STATES2.has(task.state) && ACTIVE_TASK_STATES2.has(previous.get(task.taskId)?.state));
+    this.update({ tasks: tasks.map((task) => {
+      const known = previous.get(task.taskId);
+      return known?.sequence === task.sequence && known.result?.output !== void 0 ? known : task;
+    }) });
+    if (finished) this.notify(...finishedText(finished));
   }
   // A local Desktop mints a one-use grant for this plugin's socket; the Webapp
   // returns a URL plus a single-use subprotocol ticket. A token-mode remote has
@@ -2584,8 +2624,9 @@ var VoiceController = class {
       client.on("close", (event) => {
         this.releaseAudio();
         this.requests.clear();
-        this.update({ microphone: false, speaking: false, busy: "", pending: [] });
-        if (event && !event.clean) this.notify("warning", "Voice disconnected. Tasks keep running; start voice again to follow them.");
+        const { activeTasks, recentTasks } = this.client.getSnapshot();
+        this.update({ microphone: false, speaking: false, busy: "", pending: [], tasks: [...activeTasks, ...recentTasks] });
+        if (event && !event.clean) this.notify("warning", "Voice disconnected. Tasks keep running.");
         void this.refreshStatus();
       })
     ];
@@ -2657,15 +2698,34 @@ var VoiceController = class {
       this.notify("danger", errorText(error, "The gateway did not accept that request."));
     }
   }
+  /** Runs a task request over HTTP and puts the task it returns in the list. */
+  async requestOverHttp(key, path, options) {
+    if (this.requests.has(key)) return;
+    this.requests.set(key, key);
+    this.update({ pending: [...this.requests.values()] });
+    try {
+      const { task } = await this.ctx.rest(path, options);
+      this.update({ tasks: this.state.get().tasks.map((item) => item.taskId === task.taskId ? task : item) });
+    } catch (error) {
+      this.notify("danger", errorText(error, "The gateway did not accept that request."));
+    } finally {
+      this.requests.delete(key);
+      this.update({ pending: [...this.requests.values()] });
+    }
+  }
   stopTask(task) {
-    this.request(`stop:${task.taskId}`, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
+    const key = `stop:${task.taskId}`;
+    if (!this.voiceReady) return this.requestOverHttp(key, `/tasks/${task.taskId}/stop`, { method: "POST" });
+    this.request(key, () => this.client.stopTask(task.taskId, "stopped from Hermes Desktop"));
   }
   markRead(notification) {
     this.request(`ack:${notification.taskId}`, () => this.client.acknowledgeNotification(notification.taskId, notification.notificationId));
   }
   loadResult(task) {
     if (!task.result?.truncated || task.result.output !== void 0) return;
-    this.request(`get:${task.taskId}`, () => this.client.getTask(task.taskId));
+    const key = `get:${task.taskId}`;
+    if (!this.voiceReady) return this.requestOverHttp(key, `/tasks/${task.taskId}`);
+    this.request(key, () => this.client.getTask(task.taskId));
   }
   async dispose() {
     this.clientListeners.forEach((stop) => stop());
@@ -2717,7 +2777,7 @@ function TaskRow({ voice, item, pending, connected }) {
           type: "button",
           variant: "ghost",
           size: "xs",
-          disabled: !connected || task.state === "stopping" || pending.includes(`stop:${task.taskId}`),
+          disabled: task.state === "stopping" || pending.includes(`stop:${task.taskId}`),
           onClick: () => voice.stopTask(task),
           children: "Stop"
         }
@@ -2735,7 +2795,7 @@ function TaskRow({ voice, item, pending, connected }) {
       ) : null
     ] }),
     progressText(task.progress) ? /* @__PURE__ */ jsx("span", { style: { opacity: 0.7 }, children: progressText(task.progress) }) : null,
-    detail || needsFullResult ? /* @__PURE__ */ jsxs("details", { onToggle: (event) => event.currentTarget.open && connected && voice.loadResult(task), children: [
+    detail || needsFullResult ? /* @__PURE__ */ jsxs("details", { onToggle: (event) => event.currentTarget.open && voice.loadResult(task), children: [
       /* @__PURE__ */ jsx("summary", { style: { cursor: "pointer", opacity: 0.8 }, children: task.state === "completed" ? "Result" : "Details" }),
       /* @__PURE__ */ jsx("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "16rem", overflow: "auto", margin: "0.25rem 0 0" }, children: pending.includes(`get:${task.taskId}`) ? "Loading…" : detail })
     ] }) : null
@@ -2746,20 +2806,22 @@ function VoiceStrip({ voice }) {
   const { snapshot, notice } = view;
   const connected = snapshot.connection === "ready";
   const live = LIVE_CONNECTIONS.has(snapshot.connection);
-  const items = taskItems(snapshot);
-  if (!live && !notice) return null;
-  const activeCount = snapshot.activeTasks.length;
+  const tasks = currentTasks(view);
+  const items = taskItems(tasks);
+  const activeCount = tasks.activeTasks.length;
+  const showTasks = items.length > 0 && (live || activeCount > 0 || view.tasksOpen || Boolean(notice));
+  if (!live && !showTasks && !notice) return null;
   const unreadCount = items.filter((item) => item.notification).length;
   const audio = snapshot.session?.realtime?.audio;
   const hasMicrophone = acceptsPcm(audio?.input);
   const label = !connected ? snapshot.connection === "closing" ? "ending…" : "connecting…" : view.speaking ? "speaking" : view.microphone ? "listening" : hasMicrophone ? "microphone off" : "connected";
   const pushToTalk = audio?.turnDetection === "disabled";
   return /* @__PURE__ */ jsxs("div", { role: "region", "aria-label": "Live Voice", style: { display: "grid", gap: "0.25rem", padding: "0.375rem 0.5rem", fontSize: "0.75rem" }, children: [
-    live ? /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center", gap: "0.375rem", flexWrap: "wrap" }, children: [
-      /* @__PURE__ */ jsx("span", { role: "status", style: { fontWeight: 500 }, children: `Live Voice · ${label}` }),
+    live || showTasks ? /* @__PURE__ */ jsxs("div", { style: { display: "flex", alignItems: "center", gap: "0.375rem", flexWrap: "wrap" }, children: [
+      /* @__PURE__ */ jsx("span", { role: "status", style: { fontWeight: 500 }, children: live ? `Live Voice · ${label}` : "Live Voice · off" }),
       connected && pushToTalk && view.microphone ? /* @__PURE__ */ jsx("span", { style: { opacity: 0.7 }, children: "Turn the microphone off to send." }) : null,
       /* @__PURE__ */ jsx("span", { style: { flex: 1 } }),
-      items.length ? /* @__PURE__ */ jsx(
+      showTasks ? /* @__PURE__ */ jsx(
         Button,
         {
           type: "button",
@@ -2787,7 +2849,7 @@ function VoiceStrip({ voice }) {
         }
       ) : null
     ] }) : null,
-    live && view.tasksOpen && items.length ? /* @__PURE__ */ jsx("ul", { style: { listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }, children: items.map((item) => /* @__PURE__ */ jsx(TaskRow, { voice, item, pending: view.pending, connected }, item.task.taskId)) }) : null,
+    showTasks && view.tasksOpen ? /* @__PURE__ */ jsx("ul", { style: { listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }, children: items.map((item) => /* @__PURE__ */ jsx(TaskRow, { voice, item, pending: view.pending, connected }, item.task.taskId)) }) : null,
     notice ? /* @__PURE__ */ jsxs("div", { role: notice.tone === "danger" ? "alert" : "status", style: { display: "flex", alignItems: "center", gap: "0.375rem" }, children: [
       /* @__PURE__ */ jsx("span", { style: { flex: 1, opacity: 0.85 }, children: notice.text }),
       /* @__PURE__ */ jsx(Button, { type: "button", variant: "ghost", size: "icon-xs", "aria-label": "Dismiss", onClick: () => voice.notify(), children: /* @__PURE__ */ jsx(icons.X, {}) })

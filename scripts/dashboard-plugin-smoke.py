@@ -13,6 +13,7 @@ import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,12 +24,21 @@ class _Router:
     def get(self, _path: str):
         return lambda function: function
 
+    def post(self, _path: str):
+        return lambda function: function
+
     def websocket(self, _path: str):
         return lambda function: function
 
 
 class _WebSocketDisconnect(Exception):
     pass
+
+
+class _JSONResponse:
+    def __init__(self, content: Any, status_code: int = 200) -> None:
+        self.body = json.dumps(content).encode()
+        self.status_code = status_code
 
 
 class _AsyncClient:
@@ -75,6 +85,9 @@ def _install_import_stubs() -> None:
         fastapi.WebSocket = object
         fastapi.WebSocketDisconnect = _WebSocketDisconnect
         sys.modules["fastapi"] = fastapi
+        responses = types.ModuleType("fastapi.responses")
+        responses.JSONResponse = _JSONResponse
+        sys.modules["fastapi.responses"] = responses
 
     try:
         __import__("httpx")
@@ -712,6 +725,50 @@ async def test_status_fetch_requires_json_media_type(plugin: Any) -> None:
     assert non_standard == plugin._Probe(status=200, error="invalid_json")
 
 
+async def test_task_routes(plugin: Any) -> None:
+    original_fetch = plugin._fetch_json
+    task_id = "task_" + "a" * 32
+    calls: list[tuple[str, str, Any]] = []
+    answer = plugin._Probe(status=200, body={"object": "list", "tasks": []})
+
+    async def fake_fetch(_client: Any, url: str, headers: Any = None, method: str = "GET", max_bytes: int = 0) -> Any:
+        assert max_bytes == plugin.MAX_TASK_BODY_BYTES
+        calls.append((method, url, headers))
+        return answer
+
+    environment = {"HERMES_LIVE_URL": "https://voice.example:9443", "HERMES_LIVE_AUTH_TOKEN": "task-gateway-secret"}
+    plugin._fetch_json = fake_fetch
+    try:
+        with patch.dict(os.environ, environment):
+            listed = await plugin.list_tasks()
+            assert (listed.status_code, json.loads(listed.body)) == (200, {"object": "list", "tasks": []})
+            await plugin.get_task(task_id)
+            answer = plugin._Probe(status=202, body={"object": "hermes_live.task", "task": {}})
+            assert (await plugin.stop_task(task_id)).status_code == 202
+
+            bearer = {"Authorization": "Bearer task-gateway-secret"}
+            origin = "https://voice.example:9443/v1/tasks"
+            assert calls == [
+                ("GET", origin, bearer),
+                ("GET", f"{origin}/{task_id}", bearer),
+                ("POST", f"{origin}/{task_id}/stop", bearer),
+            ]
+
+            assert (await plugin.stop_task("../ready")).status_code == 404
+            assert len(calls) == 3, "an invalid task id must not reach the gateway"
+
+            for failure in (
+                plugin._Probe(status=401, body={"status": "unauthorized"}),
+                plugin._Probe(error="request_failed"),
+            ):
+                answer = failure
+                refused = await plugin.list_tasks()
+                assert refused.status_code == 502
+                assert b"unauthorized" not in refused.body
+    finally:
+        plugin._fetch_json = original_fetch
+
+
 async def test_relay_and_route(plugin: Any) -> None:
     browser = _BrowserSocket(
         [
@@ -826,9 +883,10 @@ async def main() -> None:
     await test_status(plugin)
     await test_status_suppresses_reflected_bearer_and_failed_readiness(plugin)
     await test_status_fetch_requires_json_media_type(plugin)
+    await test_task_routes(plugin)
     await test_relay_and_route(plugin)
     await test_upstream_redirect_cannot_replay_bearer(plugin)
-    print("Dashboard plugin smoke ok: config, status, auth, bearer proxy, bounds, and relay verified")
+    print("Dashboard plugin smoke ok: config, status, auth, tasks, bearer proxy, bounds, and relay verified")
 
 
 if __name__ == "__main__":

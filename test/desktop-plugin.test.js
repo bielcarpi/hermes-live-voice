@@ -107,6 +107,37 @@ describe("Hermes Desktop plugin bundle", () => {
     }));
   });
 
+  it("lists, opens, and stops background tasks while voice is off", async () => {
+    const doneId = "task_fedcba9876543210fedcba9876543210";
+    const gatewayTasks = [runningTask, {
+      ...runningTask, taskId: doneId, rootTaskId: doneId, state: "completed", title: "Release notes",
+      result: { summary: "Short", truncated: true },
+    }];
+    const page = await mountDesktop({ gatewayTasks });
+    await page.waitFor(() => expect(page.text()).toContain("Live Voice · off"));
+    await page.click("Tasks · 1 running");
+    expect(page.text()).toContain("Repository audit");
+
+    gatewayTasks[1] = { ...gatewayTasks[1], result: { summary: "Short", output: "The whole result", truncated: false } };
+    await page.openDetails(doneId);
+    await page.waitFor(() => expect(page.text()).toContain("The whole result"));
+
+    await page.click("Stop");
+    await page.waitFor(() => expect(page.rest).toContainEqual([`/tasks/${taskId}/stop`, "POST"]));
+    await page.waitFor(() => expect(page.text()).toContain("Stopping"));
+    expect(page.requests).toHaveLength(0);
+  });
+
+  it("says when a task finishes while voice is off", async () => {
+    const gatewayTasks = [runningTask];
+    const page = await mountDesktop({ gatewayTasks });
+    await page.waitFor(() => expect(page.text()).toContain("Tasks · 1 running"));
+    gatewayTasks[0] = { ...runningTask, sequence: 5, state: "failed",
+      error: { code: "task_interrupted", message: "Hermes restarted before this task finished.", recoverable: false } };
+    await page.tick();
+    await page.waitFor(() => expect(page.text()).toContain("“Repository audit”: Hermes restarted before this task finished."));
+  });
+
   it("ends voice when the user switches chats and keeps tasks running", async () => {
     const page = await mountDesktop();
     await page.click("Start Live Voice");
@@ -130,7 +161,7 @@ async function loadPlugin() {
   return (await import(target.href)).default;
 }
 
-async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks = [], microphone = false } = {}) {
+async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks = [], gatewayTasks = [], microphone = false } = {}) {
   host.state.focusedStoredSessionId.set(chatId);
   const window = new Window({ url: "http://127.0.0.1:9120/", settings: {
     disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true,
@@ -184,13 +215,20 @@ async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks 
   const plugin = await loadPlugin();
   const contributions = [];
   const disposers = [];
+  const intervals = [];
+  const rest = [];
   const ctx = {
     registerMany: (items) => contributions.push(...items),
-    rest: async (path) => {
-      expect(path).toBe("/status");
-      return status ?? { configured: true, reachable: true, ready: true };
+    rest: async (path, { method = "GET" } = {}) => {
+      rest.push([path, method]);
+      if (path === "/status") return status ?? { configured: true, reachable: true, ready: true };
+      if (path === "/tasks") return { object: "list", tasks: gatewayTasks };
+      const [, id, stop] = /^\/tasks\/([^/]+)(\/stop)?$/u.exec(path);
+      const task = gatewayTasks.find((item) => item.taskId === id);
+      return { object: "hermes_live.task", task: stop ? { ...task, state: "stopping" } : task };
     },
     setInterval: (callback, ms) => {
+      intervals.push(callback);
       const timer = setInterval(callback, ms);
       disposers.push(() => clearInterval(timer));
     },
@@ -221,7 +259,13 @@ async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks 
   });
   return {
     areas: contributions.map((item) => item.area),
-    requests, protocols, mintCalls, button, waitFor,
+    requests, protocols, mintCalls, button, waitFor, rest,
+    tick: () => act(async () => { for (const callback of intervals) await callback(); }),
+    openDetails: (id) => act(async () => {
+      const details = window.document.querySelector(`[data-voice-task="${id}"] details`);
+      details.open = true;
+      details.dispatchEvent(new window.Event("toggle"));
+    }),
     text: () => window.document.body.textContent,
     async click(label) { await act(async () => {
       button(label).click();

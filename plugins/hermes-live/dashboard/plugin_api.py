@@ -12,6 +12,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 
 
 log = logging.getLogger(__name__)
@@ -38,7 +40,10 @@ MAX_STATUS_BODY_BYTES = 256_000
 MAX_TOKEN_BYTES = 8_192
 MAX_GATEWAY_URL_CHARS = 2_048
 STATUS_TIMEOUT_SECONDS = 2.5
+TASK_TIMEOUT_SECONDS = 10.0
+MAX_TASK_BODY_BYTES = 2_000_000
 MAX_MANAGED_CONFIG_BYTES = 64 * 1024
+_TASK_ID = re.compile(r"task_[a-f0-9]{32}")
 _MANAGED_GATEWAY_KEYS = {
     "HERMES_LIVE_AUTH_TOKEN",
     "HERMES_LIVE_HOST",
@@ -322,6 +327,44 @@ async def gateway_status() -> dict[str, Any]:
     }
 
 
+@router.get("/tasks")
+async def list_tasks() -> JSONResponse:
+    """List background tasks. They keep running, and stay stoppable, while voice is off."""
+
+    return await _forward_task_request("GET", "/v1/tasks")
+
+
+@router.get("/tasks/{task_id}")
+async def get_task(task_id: str) -> JSONResponse:
+    return await _forward_task_request("GET", f"/v1/tasks/{task_id}", task_id)
+
+
+@router.post("/tasks/{task_id}/stop")
+async def stop_task(task_id: str) -> JSONResponse:
+    return await _forward_task_request("POST", f"/v1/tasks/{task_id}/stop", task_id)
+
+
+async def _forward_task_request(method: str, path: str, task_id: str | None = None) -> JSONResponse:
+    if task_id is not None and not _TASK_ID.fullmatch(task_id):
+        return JSONResponse({"error": "Task not found."}, status_code=404)
+    try:
+        gateway_url = _gateway_url()
+        token = _gateway_token()
+    except GatewayConfigurationError:
+        return JSONResponse({"error": "The Live Voice gateway is not configured."}, status_code=503)
+    async with httpx.AsyncClient(
+        follow_redirects=False,
+        timeout=TASK_TIMEOUT_SECONDS,
+        trust_env=False,
+        headers={"Accept": "application/json"},
+    ) as client:
+        headers = {"Authorization": f"Bearer {token}"} if token else None
+        probe = await _fetch_json(client, f"{gateway_url}{path}", headers, method=method, max_bytes=MAX_TASK_BODY_BYTES)
+    if probe.body is None or not (probe.ok or probe.status == 404):
+        return JSONResponse({"error": "The Live Voice gateway did not answer."}, status_code=502)
+    return JSONResponse(probe.body, status_code=probe.status)
+
+
 def _empty_status(*, configured: bool, error: str) -> dict[str, Any]:
     return {
         "configured": configured,
@@ -341,11 +384,13 @@ async def _fetch_json(
     client: httpx.AsyncClient,
     url: str,
     headers: dict[str, str] | None = None,
+    method: str = "GET",
+    max_bytes: int = MAX_STATUS_BODY_BYTES,
 ) -> _Probe:
     """Fetch a bounded JSON object without returning transport details."""
 
     try:
-        async with client.stream("GET", url, headers=headers) as response:
+        async with client.stream(method, url, headers=headers) as response:
             content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json" and not content_type.endswith("+json"):
                 return _Probe(status=response.status_code, error="invalid_content_type")
@@ -353,7 +398,7 @@ async def _fetch_json(
             size = 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
-                if size > MAX_STATUS_BODY_BYTES:
+                if size > max_bytes:
                     return _Probe(status=response.status_code, error="response_too_large")
                 chunks.append(chunk)
             raw = b"".join(chunks)

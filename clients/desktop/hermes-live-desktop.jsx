@@ -12,6 +12,7 @@ import {
   TASK_STATE_LABELS,
   VoiceController,
   acceptsPcm,
+  currentTasks,
   gatewayProblem,
   progressText,
   taskItems,
@@ -66,7 +67,7 @@ function TaskRow({ voice, item, pending, connected }) {
             type="button"
             variant="ghost"
             size="xs"
-            disabled={!connected || task.state === "stopping" || pending.includes(`stop:${task.taskId}`)}
+            disabled={task.state === "stopping" || pending.includes(`stop:${task.taskId}`)}
             onClick={() => voice.stopTask(task)}
           >
             Stop
@@ -86,7 +87,7 @@ function TaskRow({ voice, item, pending, connected }) {
       </div>
       {progressText(task.progress) ? <span style={{ opacity: 0.7 }}>{progressText(task.progress)}</span> : null}
       {detail || needsFullResult ? (
-        <details onToggle={(event) => event.currentTarget.open && connected && voice.loadResult(task)}>
+        <details onToggle={(event) => event.currentTarget.open && voice.loadResult(task)}>
           <summary style={{ cursor: "pointer", opacity: 0.8 }}>
             {task.state === "completed" ? "Result" : "Details"}
           </summary>
@@ -104,10 +105,12 @@ function VoiceStrip({ voice }) {
   const { snapshot, notice } = view;
   const connected = snapshot.connection === "ready";
   const live = LIVE_CONNECTIONS.has(snapshot.connection);
-  const items = taskItems(snapshot);
-  if (!live && !notice) return null;
+  const tasks = currentTasks(view);
+  const items = taskItems(tasks);
+  const activeCount = tasks.activeTasks.length;
+  const showTasks = items.length > 0 && (live || activeCount > 0 || view.tasksOpen || Boolean(notice));
+  if (!live && !showTasks && !notice) return null;
 
-  const activeCount = snapshot.activeTasks.length;
   const unreadCount = items.filter((item) => item.notification).length;
   const audio = snapshot.session?.realtime?.audio;
   const hasMicrophone = acceptsPcm(audio?.input);
@@ -118,12 +121,12 @@ function VoiceStrip({ voice }) {
 
   return (
     <div role="region" aria-label="Live Voice" style={{ display: "grid", gap: "0.25rem", padding: "0.375rem 0.5rem", fontSize: "0.75rem" }}>
-      {live ? (
+      {live || showTasks ? (
         <div style={{ display: "flex", alignItems: "center", gap: "0.375rem", flexWrap: "wrap" }}>
-          <span role="status" style={{ fontWeight: 500 }}>{`Live Voice · ${label}`}</span>
+          <span role="status" style={{ fontWeight: 500 }}>{live ? `Live Voice · ${label}` : "Live Voice · off"}</span>
           {connected && pushToTalk && view.microphone ? <span style={{ opacity: 0.7 }}>Turn the microphone off to send.</span> : null}
           <span style={{ flex: 1 }} />
-          {items.length ? (
+          {showTasks ? (
             <Button
               type="button"
               variant="ghost"
@@ -154,7 +157,7 @@ function VoiceStrip({ voice }) {
           ) : null}
         </div>
       ) : null}
-      {live && view.tasksOpen && items.length ? (
+      {showTasks && view.tasksOpen ? (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, maxHeight: "40vh", overflow: "auto" }}>
           {items.map((item) => (
             <TaskRow key={item.task.taskId} voice={voice} item={item} pending={view.pending} connected={connected} />
