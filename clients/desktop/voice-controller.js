@@ -67,7 +67,9 @@ export function gatewayProblem(status) {
 
 /** Why voice cannot start in this chat, or an empty string when it can. */
 export function startProblem(status, sessionId) {
-  return gatewayProblem(status) || (sessionId ? "" : "Send a message first, then start voice in this chat.");
+  // Without a saved chat, voice makes one. Older Hermes versions can't show it.
+  const hasChat = sessionId || typeof host.openSession === "function";
+  return gatewayProblem(status) || (hasChat ? "" : "Send a message first, then start voice in this chat.");
 }
 
 /** The voice session reports its own tasks. Without one, list what the gateway last returned. */
@@ -285,6 +287,7 @@ export class VoiceController {
         const { activeTasks, recentTasks } = this.client.getSnapshot();
         this.update({ microphone: false, speaking: false, busy: "", pending: [], tasks: [...activeTasks, ...recentTasks] });
         if (event && !event.clean) this.notify("warning", "Voice disconnected. Tasks keep running.");
+        else if (this.state.get().notice?.tone === "neutral") this.notify();
         void this.refreshStatus();
       }),
     ];
@@ -316,10 +319,17 @@ export class VoiceController {
     const audio = this.ensureAudio();
     void audio.primePlayback().catch(() => undefined);
     return this.run("connect", async () => {
-      await this.client.connect({ conversation: { mode: "resume", sessionId } });
+      const session = await this.client.connect({
+        conversation: sessionId ? { mode: "resume", sessionId } : { mode: "new" },
+      });
       if (host.state.focusedStoredSessionId.get() !== sessionId) {
         await this.client.disconnect("chat changed while connecting");
         return;
+      }
+      if (!sessionId) {
+        this.boundSessionId = session.conversation.sessionId;
+        await host.openSession(this.boundSessionId);
+        if (!this.voiceReady) return; // The user went to another chat instead.
       }
       const input = this.client.getSnapshot().session?.realtime?.audio?.input;
       if (!acceptsPcm(input)) {

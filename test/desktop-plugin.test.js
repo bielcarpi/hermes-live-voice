@@ -22,6 +22,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   vi.unstubAllGlobals();
   host.state.focusedStoredSessionId.set(null);
+  delete host.openSession;
   sibling.url = null;
   sibling.calls.length = 0;
 });
@@ -34,13 +35,24 @@ describe("Hermes Desktop plugin bundle", () => {
     expect(source).not.toMatch(/\bimport\s*\(/u);
   });
 
-  it("adds a composer button that waits for a saved chat", async () => {
+  it("asks for a first message when Hermes can't open a chat for the plugin", async () => {
     const page = await mountDesktop({ chatId: null });
     expect(page.areas).toEqual(["composer.actions", "composer.top"]);
     expect(page.button("Start Live Voice").title).toContain("Send a message first");
     await page.click("Start Live Voice");
     expect(page.text()).toContain("Send a message first");
     expect(page.requests).toEqual([]);
+  });
+
+  it("starts a chat when there isn't one yet, and shows it", async () => {
+    host.openSession = vi.fn(async (id) => host.state.focusedStoredSessionId.set(id));
+    const page = await mountDesktop({ chatId: null });
+    await page.click("Start Live Voice");
+    await page.waitFor(() => expect(page.requests[0]?.type).toBe("session.start"));
+    expect(page.requests[0].conversation).toEqual({ mode: "new" });
+    await page.waitFor(() => expect(host.openSession).toHaveBeenCalledWith("chat_new"));
+    await page.waitFor(() => expect(page.text()).toContain("Live Voice · connected"));
+    expect(page.requests.some((message) => message.type === "session.close")).toBe(false);
   });
 
   it("says how to install the gateway when only the plugin is installed", async () => {
@@ -195,7 +207,7 @@ async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks 
           realtime: { provider: "mock", model: "fixture", audio: {
             input: microphone ? { enabled: true, mimeType: "audio/pcm;rate=24000" } : { enabled: false },
             output: { enabled: false }, turnDetection: "server_vad" } },
-          conversation: { mode: "resume", sessionId: message.conversation.sessionId, title: "Chat" },
+          conversation: { mode: message.conversation.mode, sessionId: message.conversation.sessionId ?? "chat_new", title: "Chat" },
           tasks: { scope: "owner", sequence: "per_task", reconnect: "snapshot", durable: true, parallel: false, maxConcurrent: 1, maxRetained: 200,
             supports: { list: true, get: true, stop: true, followUp: true, resume: false, notificationAck: true } },
         });
