@@ -1352,6 +1352,28 @@ describe("HermesLiveAudio", () => {
     }
   });
 
+  it("reports no error for the last sound of a voice session that has ended", async () => {
+    const client = audioClient();
+    client.sendAudio.mockImplementation(() => { throw new Error("Connect to Hermes Live before sending messages."); });
+    const node: Record<string, any> = {
+      connect: vi.fn(), disconnect: vi.fn(),
+      port: { postMessage: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    };
+    const audio = createAudio({
+      client,
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: vi.fn() }] }) },
+      audioContextFactory: () => new FakeAudioContext({}),
+      audioWorkletNodeFactory: () => node,
+    });
+    const errors = vi.fn();
+    audio.on("error", errors);
+    await audio.startMicrophone();
+    client.connected = false;
+    node.port.onmessage({ data: new Uint8Array(4) });
+    expect(errors).not.toHaveBeenCalled();
+    await audio.dispose();
+  });
+
   it("stops a late microphone stream when disposed during permission", async () => {
     const permission = deferred<MediaStream>();
     const track = { stop: vi.fn() };
