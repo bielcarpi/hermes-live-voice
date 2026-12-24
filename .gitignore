@@ -1,7 +1,7 @@
 node_modules/
 dist/
-!plugins/hermes-live/dashboard/dist/
-!plugins/hermes-live/dashboard/dist/**
+!plugins/live-voice/dashboard/dist/
+!plugins/live-voice/dashboard/dist/**
 .env*
 !.env.example
 **/.env*

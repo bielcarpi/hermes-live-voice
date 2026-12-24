@@ -6,9 +6,8 @@
 /src/application/live-gateway/ @bielcarpi
 /src/application/task-supervisor/ @bielcarpi
 /src/domain/tasks/ @bielcarpi
-/plugins/hermes-live/ @bielcarpi
+/plugins/live-voice/ @bielcarpi
 /scripts/hermes-compatibility-smoke.mjs @bielcarpi
-/scripts/plugin-index-entry.mjs @bielcarpi
 /package.json @bielcarpi
 /package-lock.json @bielcarpi
 /.github/workflows/ @bielcarpi

@@ -4,7 +4,7 @@ import { Window } from "happy-dom";
 import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const sourceUrl = new URL("../plugins/hermes-live/dashboard/dist/index.js", import.meta.url);
+const sourceUrl = new URL("../plugins/live-voice/dashboard/dist/index.js", import.meta.url);
 let mountSequence = 0;
 const cleanups = [];
 const taskId = "task_0123456789abcdef0123456789abcdef";
@@ -168,7 +168,7 @@ async function mountDashboard({ tasks = [], chatId = "chat_1", deferResults = fa
     buildWsUrl: () => `ws://127.0.0.1:${server.address().port}/live`,
   };
   const script = window.document.createElement("script");
-  script.setAttribute("data-hermes-plugin", "hermes-live");
+  script.setAttribute("data-hermes-plugin", "live-voice");
   script.src = sourceUrl.href;
   window.document.head.appendChild(script);
   await import(sourceUrl.href + "?mount=" + ++mountSequence);

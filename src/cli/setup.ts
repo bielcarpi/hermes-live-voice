@@ -16,7 +16,13 @@ import {
   writeManagedConfig,
   type ManagedConfigValues,
 } from "./managed-config.js";
-import { assertPluginFolderIsOurs, installHermesPlugin, type PluginInstallStatus } from "./plugin-installer.js";
+import {
+  assertPluginFolderIsOurs,
+  installHermesPlugin,
+  PLUGIN_ID,
+  removeFormerPlugin,
+  type PluginInstallStatus,
+} from "./plugin-installer.js";
 import { findExecutable, runCommand, type CommandRunner } from "./process.js";
 import { runServiceAction, type ServiceStatus } from "./service-manager.js";
 import {
@@ -33,6 +39,7 @@ import {
 } from "./gateway-probe.js";
 import {
   ensureHermesApiEnvironment,
+  ensurePluginEnvironment,
   generateHermesApiKey,
   isDefaultLocalHermesApi,
   resolveHermesHome,
@@ -273,13 +280,22 @@ export async function runSetup(
   }
 
   const configPath = await writeManagedConfig(values, { path: managedConfigPath, home });
-  const plugin = await installHermesPlugin({
-    ...(pluginsDir ? { dir: pluginsDir } : {}),
-    mode: "copy",
-    force: true,
-  });
-  const hermesCli = await enableHermesPlugin(options, env, runner, findCommand, hermesCommand);
   const config = loadConfig({ ...env, ...values });
+  await ensurePluginEnvironment(hermesHome, {
+    url: gatewayOrigin(config.server.host, config.server.port),
+    ...(config.server.authToken ? { authToken: config.server.authToken } : {}),
+  });
+  const plugin = await installHermesPlugin({ dir: pluginsDir, mode: "copy", force: true });
+  const hermesCli = await enableHermesPlugin(options, env, runner, findCommand, hermesCommand);
+  const replacedFormerPlugin = await removeFormerPlugin(
+    { dir: pluginsDir },
+    hermesCommand && options.enablePlugin && options.pluginsDir === undefined
+      ? (pluginId) => runner(hermesCommand, ["plugins", "remove", pluginId], { env })
+      : undefined,
+  );
+  if (replacedFormerPlugin) {
+    dependencies.progress?.("The plugin is now called live-voice. Removed the old hermes-live plugin.");
+  }
   const hermesGateway = canManageHermesGateway && hermesCommand
     ? await ensureHermesGatewayReady(config, {
       command: hermesCommand,
@@ -547,10 +563,10 @@ async function enableHermesPlugin(
     return {
       enabled: false,
       skipped: false,
-      error: "Hermes CLI was not found. Install Hermes or pass --hermes-command, then run `hermes plugins enable hermes-live`.",
+      error: "Hermes CLI was not found. Install Hermes or pass --hermes-command, then run `hermes plugins enable live-voice`.",
     };
   }
-  const result = await runner(command, ["plugins", "enable", "hermes-live"], { env });
+  const result = await runner(command, ["plugins", "enable", PLUGIN_ID], { env });
   if (result.code !== 0) {
     return {
       command,
@@ -850,7 +866,7 @@ function setupNextSteps(input: {
 }): string[] {
   const steps: string[] = [];
   if (!input.hermesCli.enabled && !input.hermesCli.skipped) {
-    steps.push(input.hermesCli.error ?? "Run `hermes plugins enable hermes-live`.");
+    steps.push(input.hermesCli.error ?? "Run `hermes plugins enable live-voice`.");
   }
   if (!input.readiness.hermes.ok) {
     const readinessError = String(input.readiness.hermes.error ?? "Hermes API unavailable");

@@ -105,7 +105,7 @@ try {
   const installReport = JSON.parse(install.stdout);
   assertEqual(installReport.installed, true, "plugin.install.installed");
   assertEqual(installReport.manifestFound, true, "plugin.install.manifestFound");
-  if (!existsSync(join(pluginDir, "hermes-live", "plugin.yaml"))) {
+  if (!existsSync(join(pluginDir, "live-voice", "plugin.yaml"))) {
     throw new Error("Plugin install did not create plugin.yaml in the target directory.");
   }
 
@@ -124,7 +124,7 @@ try {
     encoding: "utf8",
     env: invalidRuntimeEnv,
   });
-  if (pluginPath.status !== 0 || !pluginPath.stdout.includes("plugins/hermes-live")) {
+  if (pluginPath.status !== 0 || !pluginPath.stdout.includes("plugins/live-voice")) {
     throw new Error(`Expected plugin path to ignore invalid runtime env.\n${pluginPath.stdout}\n${pluginPath.stderr}`);
   }
 } finally {

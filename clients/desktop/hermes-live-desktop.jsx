@@ -1,6 +1,6 @@
 // Live Voice for Hermes Desktop and the Hermes Webapp.
 //
-// Source for plugins/hermes-live/desktop/plugin.js. A Desktop plugin may import
+// Source for plugins/live-voice/desktop/plugin.js. A Desktop plugin may import
 // only the plugin SDK and React, so `npm run build:desktop-plugin` bundles this
 // file with the browser client into that single file.
 
@@ -13,8 +13,8 @@ import {
   VoiceController,
   acceptsPcm,
   currentTasks,
-  gatewayProblem,
   progressText,
+  startProblem,
   taskItems,
 } from "./voice-controller.js";
 
@@ -23,13 +23,10 @@ function VoiceButton({ voice }) {
   const sessionId = useValue(host.state.focusedStoredSessionId);
   const { connection } = view.snapshot;
   const live = LIVE_CONNECTIONS.has(connection);
-  const problem = gatewayProblem(view.status);
-  const blocked = !live && (!sessionId || Boolean(problem));
+  const problem = live ? "" : startProblem(view.status, sessionId);
   const title = live
     ? "End voice. Background tasks keep running."
-    : !sessionId
-      ? "Send a message first, then start voice in this chat."
-      : problem || "Live Voice: talk while Hermes works on tasks";
+    : problem || "Live Voice: talk while Hermes works on tasks";
   const Icon = connection === "connecting" || connection === "starting"
     ? icons.Loader2
     : live ? icons.Square : icons.Zap;
@@ -41,8 +38,9 @@ function VoiceButton({ voice }) {
       aria-label={live ? "End Live Voice" : "Start Live Voice"}
       aria-pressed={live}
       title={title}
-      disabled={blocked || view.busy === "connect" || view.busy === "disconnect"}
-      onClick={() => void (live ? voice.stop() : voice.start())}
+      style={problem ? { opacity: 0.5 } : undefined}
+      disabled={view.busy === "connect" || view.busy === "disconnect"}
+      onClick={() => void voice.toggle()}
     >
       <Icon className={connection === "connecting" || connection === "starting" ? "animate-spin" : undefined} />
     </Button>

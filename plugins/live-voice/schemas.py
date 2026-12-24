@@ -1,11 +1,10 @@
-"""Tool schemas exposed by the hermes-live Hermes plugin."""
+"""Tool schema for hermes_live_status."""
 
 HERMES_LIVE_STATUS = {
     "name": "hermes_live_status",
     "description": (
-        "Inspect the configured hermes-live realtime voice gateway. Use this "
-        "when the user asks whether realtime voice is installed, where the "
-        "gateway is listening, or whether the gateway is ready."
+        "Check the Live Voice gateway. Use this when the user asks whether live "
+        "voice is installed, where its gateway is listening, or whether it is ready."
     ),
     "parameters": {
         "type": "object",

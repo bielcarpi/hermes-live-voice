@@ -96,7 +96,7 @@ describe("setup", () => {
       expect(report.readiness.ok).toBe(true);
       expect(report.providerSession).toEqual({ checked: false, ok: true });
       expect(report.nextSteps).toContain("Start the gateway with `hermes-live serve`.");
-      expect(calls).toContainEqual([hermesCommand, ["plugins", "enable", "hermes-live"]]);
+      expect(calls).toContainEqual([hermesCommand, ["plugins", "enable", "live-voice"]]);
       const managed = await readManagedConfig({ home });
       expect(managed.values).toMatchObject({
         HERMES_AGENT_API_SERVER_KEY: "hermes-private",
@@ -260,7 +260,7 @@ describe("setup", () => {
     });
 
     expect(report.ok).toBe(true);
-    expect(report.plugin.target).toBe(join(home, ".hermes", "plugins", "hermes-live"));
+    expect(report.plugin.target).toBe(join(home, ".hermes", "plugins", "live-voice"));
     expect(report.hermesGateway).toMatchObject({ managed: true, configured: true, ready: true, action: "installed" });
     expect(calls).toContainEqual([hermesCommand, ["gateway", "install", "--force"]]);
     const hermesEnvironment = await readFile(join(home, ".hermes", ".env"), "utf8");

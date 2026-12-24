@@ -48,9 +48,9 @@ Then open Hermes Desktop or the Webapp (`hermes webapp`), go to **Hermes Market 
 
 Open a chat that has at least one message and press the **Live Voice** button (lightning icon) in the composer. A strip above the composer shows the voice state, **Interrupt**, **Mute**, and a task list with **Stop**, **Mark read**, and full results. Switching chats ends voice for the previous chat; background tasks keep running. Hermes owns the chat list, transcript, input, and theme. The plugin adds only that button and strip, built from the SDK's own components.
 
-The plugin is `plugins/hermes-live/desktop/plugin.js`, a single ES module that imports only `@hermes/plugin-sdk` and React, as Hermes requires. `npm run build:desktop-plugin` builds it from `clients/desktop/` and the browser client. Hermes copies it from the agent plugin folder into its Desktop plugin folder on its own.
+The plugin is `plugins/live-voice/desktop/plugin.js`, a single ES module that imports only `@hermes/plugin-sdk` and React, as Hermes requires. `npm run build:desktop-plugin` builds it from `clients/desktop/` and the browser client. Hermes copies it from the agent plugin folder into its Desktop plugin folder on its own.
 
-The socket goes through the same authenticated `/api/plugins/hermes-live/live` relay as the Dashboard. Desktop signs it with a one-use native grant and the Webapp with a single-use subprotocol ticket; a remote backend without either falls back to the backend's own WebSocket URL. Provider keys and the gateway bearer stay on the server. Tested on Hermes 1.0.4.
+The socket goes through the same authenticated `/api/plugins/live-voice/live` relay as the Dashboard. Desktop signs it with a one-use native grant and the Webapp with a single-use subprotocol ticket; a remote backend without either falls back to the backend's own WebSocket URL. Provider keys and the gateway bearer stay on the server. Tested on Hermes 1.0.4 and 1.1.0.
 
 Each voice task runs in its own Hermes session. The gateway hides those sessions so they do not fill the chat list; results stay in the task strip.
 

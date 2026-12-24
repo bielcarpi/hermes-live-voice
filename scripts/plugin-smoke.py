@@ -11,11 +11,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from plugin_tools_smoke import run_status_probe_smoke
+from plugin_tools_smoke import run_status_probe_smoke, stand_in_for_hermes
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN_DIR = ROOT / "plugins" / "hermes-live"
+PLUGIN_DIR = ROOT / "plugins" / "live-voice"
 DASHBOARD_DIR = PLUGIN_DIR / "dashboard"
 
 
@@ -40,13 +40,14 @@ def main() -> None:
     ]:
         py_compile.compile(str(path), doraise=True)
 
+    stand_in_for_hermes()
     plugin = load_plugin()
     ctx = FakeHermesPluginContext()
     plugin.register(ctx)
 
     tool = one(ctx.tools, "tool")
     assert_equal(tool["name"], "hermes_live_status", "registered tool name")
-    assert_equal(tool["toolset"], "hermes-live", "registered toolset")
+    assert_equal(tool["toolset"], "live-voice", "registered toolset")
     assert_equal(tool["schema"]["name"], "hermes_live_status", "tool schema name")
 
     payload = json.loads(tool["handler"]({"probe": False}))
@@ -57,19 +58,21 @@ def main() -> None:
         raise AssertionError("gateway status payload must not leak env var names or secrets")
 
     command = one(ctx.commands, "command")
-    assert_equal(command["name"], "hermes-live", "registered slash command")
+    assert_equal(command["name"], "live-voice", "registered slash command")
 
     run_status_probe_smoke(plugin.tools)
 
     manifest = (PLUGIN_DIR / "plugin.yaml").read_text(encoding="utf-8")
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     for expected in [
-        "name: hermes-live",
+        "name: live-voice",
         "kind: standalone",
+        "requires_hermes: ",
         "provides_tools:",
         "- hermes_live_status",
         "provides_commands:",
-        "- hermes-live",
+        "- live-voice",
+        "- name: HERMES_LIVE_AUTH_TOKEN",
     ]:
         if expected not in manifest:
             raise AssertionError(f"plugin.yaml missing {expected!r}")
@@ -80,7 +83,7 @@ def main() -> None:
     assert_equal(version_match.group(1), package["version"], "plugin/package version")
 
     dashboard_manifest = json.loads((DASHBOARD_DIR / "manifest.json").read_text(encoding="utf-8"))
-    assert_equal(dashboard_manifest["name"], "hermes-live", "dashboard plugin name")
+    assert_equal(dashboard_manifest["name"], "live-voice", "dashboard plugin name")
     assert_equal(dashboard_manifest["version"], package["version"], "dashboard/package version")
     assert_equal(dashboard_manifest["tab"]["path"], "/live-voice", "dashboard tab path")
     assert_equal(dashboard_manifest["entry"], "dist/index.js", "dashboard entry")

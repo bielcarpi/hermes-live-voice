@@ -21,8 +21,8 @@ Release notes must distinguish:
 2. Keep these versions identical:
    - `package.json`
    - `package-lock.json`
-   - `plugins/hermes-live/plugin.yaml`
-   - `plugins/hermes-live/dashboard/manifest.json`
+   - `plugins/live-voice/plugin.yaml`
+   - `plugins/live-voice/dashboard/manifest.json`
 3. Confirm provider defaults against current official documentation.
 4. Check the current upstream Hermes Agent release. If it differs from the
    pinned fixture, either refresh the fixture or record a successful
@@ -43,15 +43,7 @@ Release notes must distinguish:
 
 6. Run `npm run check:live-provider` for each changed provider handshake/default model and record provider, model, region when relevant, date, and outcome with the [provider compatibility receipt template](provider-compatibility-receipt-template.md). For event-only adapter changes, record the official contract and deterministic fixture instead.
 7. Install the packed tarball in a clean temporary directory and run CLI/plugin/mock smokes.
-8. Generate the pinned plugin-index entry from the verified commit. Submit it
-   only after checking whether the canonical Hermes index is published or a
-   temporary index is still the maintainer-accepted path:
-
-   ```sh
-   PLUGIN_INDEX_REF="$(git rev-parse HEAD)" node scripts/plugin-index-entry.mjs
-   ```
-
-9. Confirm `git status --short` is empty and every required GitHub check is green.
+8. Confirm `git status --short` is empty and every required GitHub check is green.
 
 ## Release Proof Gate
 
@@ -61,7 +53,7 @@ Before tagging a stable release, record evidence for:
   CodeQL, and dependency review for `main`.
 - `hermes-live launch-check` with a real provider and exact Hermes worker output.
 - real Hermes submission, SSE completion, retained result, and exact stop.
-- the pinned official Hermes v0.20.0 and v1.0.4 images, required capabilities, plugin discovery, and a current latest-image check when upstream has moved beyond the pinned baseline.
+- the pinned official Hermes v1.0.4 and v1.1.0 images, required capabilities, plugin discovery, and a current latest-image check when upstream has moved beyond the pinned baseline.
 - immediate receipt and a second conversation turn while a task remains active.
 - default exclusive serialization plus opt-in disjoint read-only concurrency.
 - client detach/reconnect with snapshot and notification deduplication.
@@ -71,7 +63,6 @@ Before tagging a stable release, record evidence for:
 - a persistent Docker state volume with non-root/read-only hardening.
 - live session smoke for each changed provider handshake/default, plus official event fixtures and deterministic adapter coverage for event-only normalization changes.
 - browser/Dashboard/terminal and clean-package installation smokes.
-- pinned Hermes plugin-index entry generation for `plugins/hermes-live`.
 - script syntax smoke for JavaScript maintenance scripts and release helpers.
 - workflow pin smoke for immutable external GitHub Action references.
 

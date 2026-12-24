@@ -7,7 +7,7 @@ import { HermesLiveAudio, HermesLiveClient } from "../browser/hermes-live-client
 
 /* global MIC_WORKLET_SOURCE */
 
-export const PLUGIN_ID = "hermes-live";
+export const PLUGIN_ID = "live-voice";
 export const ACTIVE_TASK_STATES = new Set(["accepted", "queued", "running", "stopping"]);
 export const LIVE_CONNECTIONS = new Set(["connecting", "starting", "ready", "closing"]);
 const STATUS_REFRESH_MS = 15_000;
@@ -51,15 +51,23 @@ export function acceptsPcm(audio) {
 
 export function gatewayProblem(status) {
   if (!status || status.loading) return "Checking the Live Voice gateway…";
-  if (status.configured === false) return "Run `hermes-live setup`, then restart Hermes.";
-  if (status.reachable === false) return "The Live Voice gateway is offline. Run `hermes-live doctor`.";
+  if (status.configured === false) return "The Live Voice address in Hermes is not valid. Run `hermes-live setup`.";
+  if (status.reachable === false) {
+    return "Live Voice needs its gateway running. To install it: `npm install -g hermes-live-voice`, then `hermes-live setup`. Already installed? Run `hermes-live doctor`.";
+  }
   if (status.error === "wrong_gateway_service") return "Another app is using the Live Voice port. Run `hermes-live setup`.";
+  if (status.error === "gateway_auth_failed") return "The gateway did not accept Hermes's token. Run `hermes-live setup`.";
   if (status.ready !== true) {
     return status.provider === "local"
-      ? "Local voice is not ready. Run `hermes-live local restart`, then `hermes-live doctor`."
-      : `${status.error || "The voice provider or Hermes bridge is not ready."} Run \`hermes-live doctor\`.`;
+      ? "Local voice is still loading or has stopped. Try again in a minute, or run `hermes-live doctor`."
+      : "The voice provider or Hermes is not ready. Run `hermes-live doctor`.";
   }
   return "";
+}
+
+/** Why voice cannot start in this chat, or an empty string when it can. */
+export function startProblem(status, sessionId) {
+  return gatewayProblem(status) || (sessionId ? "" : "Send a message first, then start voice in this chat.");
 }
 
 /** The voice session reports its own tasks. Without one, list what the gateway last returned. */
@@ -293,9 +301,16 @@ export class VoiceController {
     }
   }
 
+  /** The composer button. When voice cannot start, it says why. */
+  async toggle() {
+    if (LIVE_CONNECTIONS.has(this.state.get().snapshot.connection)) return this.stop();
+    const problem = () => startProblem(this.state.get().status, host.state.focusedStoredSessionId.get());
+    if (problem()) await this.refreshStatus(); // The gateway may have started since the last check.
+    return problem() ? this.notify("neutral", problem()) : this.start();
+  }
+
   start() {
     const sessionId = host.state.focusedStoredSessionId.get();
-    if (!sessionId) return;
     this.boundSessionId = sessionId;
     // Created inside the click so the browser lets it play audio.
     const audio = this.ensureAudio();

@@ -54,7 +54,7 @@ For plugin or Dashboard changes, test the plugin from your checkout instead of i
 ```sh
 npm run build
 node dist/cli.js plugin install --symlink
-hermes plugins enable hermes-live
+hermes plugins enable live-voice
 node dist/cli.js plugin status
 ```
 

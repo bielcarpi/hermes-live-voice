@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const target = "plugins/hermes-live/desktop/plugin.js";
+const target = "plugins/live-voice/desktop/plugin.js";
 const checkOnly = process.argv.includes("--check");
 // Git may check files out with CRLF (Windows); the bundle is always built and compared with LF.
 const lf = (text) => text.replace(/\r\n/gu, "\n");

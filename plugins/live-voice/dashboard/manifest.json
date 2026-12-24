@@ -1,5 +1,5 @@
 {
-  "name": "hermes-live",
+  "name": "live-voice",
   "label": "Live Voice",
   "description": "Continuous realtime voice for Hermes Agent while background work runs and reports back.",
   "icon": "Zap",

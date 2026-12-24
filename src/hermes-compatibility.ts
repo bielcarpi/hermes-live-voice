@@ -1,8 +1,8 @@
 export const HERMES_COMPATIBILITY = {
-  minimumVersion: "0.18.2",
-  testedVersion: "1.0.4",
-  testedReleaseTag: "v1.0.4",
-  testedImage: "nousresearch/hermes-agent:v1.0.4@sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b",
+  minimumVersion: "1.0.4",
+  testedVersion: "1.1.0",
+  testedReleaseTag: "v1.1.0",
+  testedImage: "nousresearch/hermes-agent:v1.1.0@sha256:33935c28e77a282086c6e976adb9887221b846fa7f8ef775a93b8b5d47f0c84e",
 } as const;
 
 export type HermesVersionStatus = "unsupported" | "supported" | "tested" | "newer" | "unknown";

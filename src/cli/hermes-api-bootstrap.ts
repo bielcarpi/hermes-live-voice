@@ -2,9 +2,12 @@ import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, rm } from "node:fs/promises";
 import { randomBytes, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { isLoopbackHostname } from "../config.js";
 
 const MAX_ENV_BYTES = 64 * 1024;
 const ENV_FILE_MODE = 0o600;
+/** What the plugin uses when Hermes has no HERMES_LIVE_URL. */
+const PLUGIN_DEFAULT_GATEWAY_URL = "http://127.0.0.1:8788";
 
 export interface HermesApiEnvironmentResult {
   path: string;
@@ -36,23 +39,66 @@ export function isDefaultLocalHermesApi(value: string): boolean {
   }
 }
 
-/**
- * Persist the private loopback bridge that Hermes Live Voice needs.
- *
- * This intentionally edits only the two API-server variables in Hermes' own
- * environment file. Unknown settings and comments are preserved, and the
- * replacement is atomic so an interrupted setup cannot truncate Hermes config.
- */
+/** Turn on Hermes's local API server, which the gateway talks to. */
 export async function ensureHermesApiEnvironment(
   hermesHome: string,
   apiKey: string,
 ): Promise<HermesApiEnvironmentResult> {
   assertSafeApiKey(apiKey);
+  return updateHermesEnvironment(hermesHome, () => ({ API_SERVER_ENABLED: "true", API_SERVER_KEY: apiKey }));
+}
+
+/**
+ * Tell the plugin where the gateway is. Hermes gives a plugin its settings from
+ * Hermes's own `.env`; a plugin may not read other credential files.
+ */
+export async function ensurePluginEnvironment(
+  hermesHome: string,
+  gateway: { url: string; authToken?: string },
+): Promise<HermesApiEnvironmentResult> {
+  return updateHermesEnvironment(hermesHome, (source) => {
+    const configured = pluginGatewayUrl(source);
+    // Someone pointed this Hermes at a gateway on another machine. Leave it.
+    if (configured && configured !== gateway.url && !isLoopbackUrl(configured)) return {};
+    return {
+      ...(configured || gateway.url !== PLUGIN_DEFAULT_GATEWAY_URL ? { HERMES_LIVE_URL: gateway.url } : {}),
+      ...(gateway.authToken ? { HERMES_LIVE_AUTH_TOKEN: gateway.authToken } : {}),
+    };
+  });
+}
+
+/** The gateway address the plugin will use with this Hermes home. */
+export async function readPluginGatewayUrl(hermesHome: string): Promise<string> {
+  const { source } = await readSafeEnvironment(join(resolve(hermesHome), ".env"));
+  return pluginGatewayUrl(source) || PLUGIN_DEFAULT_GATEWAY_URL;
+}
+
+function pluginGatewayUrl(source: string): string | undefined {
+  const value = /^\s*(?:export\s+)?HERMES_LIVE_URL\s*=\s*(.*?)\s*$/mu.exec(source)?.[1];
+  return value?.replace(/^(["'])(.*)\1$/u, "$2").replace(/\/$/u, "");
+}
+
+function isLoopbackUrl(value: string): boolean {
+  try {
+    return isLoopbackHostname(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Set variables in Hermes's own environment file. Other settings and comments
+ * stay, and the file is replaced in one step so an interrupted setup cannot
+ * cut it short.
+ */
+async function updateHermesEnvironment(
+  hermesHome: string,
+  changes: (source: string) => Record<string, string>,
+): Promise<HermesApiEnvironmentResult> {
   const path = join(resolve(hermesHome), ".env");
   const existing = await readSafeEnvironment(path);
   let source = existing.source;
-  source = setEnvironmentValue(source, "API_SERVER_ENABLED", "true");
-  source = setEnvironmentValue(source, "API_SERVER_KEY", apiKey);
+  for (const [key, value] of Object.entries(changes(source))) source = setEnvironmentValue(source, key, value);
   if (source === existing.source) {
     return { path, changed: false, created: false };
   }

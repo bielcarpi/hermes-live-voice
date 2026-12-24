@@ -7,7 +7,7 @@ import { runLiveProviderSmoke } from "../live-provider-smoke.js";
 import { buildReadinessReport, type ReadinessReport } from "../readiness.js";
 import { errorToMessage } from "../domain/error-message.js";
 import { readManagedConfig } from "./managed-config.js";
-import { pluginInstallStatus } from "./plugin-installer.js";
+import { PLUGIN_ID, pluginInstallStatus } from "./plugin-installer.js";
 import { findExecutable, runCommand, type CommandRunner } from "./process.js";
 import { serviceStatus, type ServiceStatus } from "./service-manager.js";
 import {
@@ -16,7 +16,7 @@ import {
   probeLocalVoiceEndpoint,
 } from "./local-voice.js";
 import { gatewayOrigin, probeGatewayReadiness } from "./gateway-probe.js";
-import { isDefaultLocalHermesApi, resolveHermesHome } from "./hermes-api-bootstrap.js";
+import { isDefaultLocalHermesApi, readPluginGatewayUrl, resolveHermesHome } from "./hermes-api-bootstrap.js";
 import {
   classifyHermesVersion,
   HERMES_COMPATIBILITY,
@@ -95,6 +95,18 @@ export function parseDoctorOptions(args: string[]): DoctorOptions {
   return options;
 }
 
+async function inspectPluginGatewayUrl(hermesHome: string, config: AppConfig): Promise<DiagnosticCheck[]> {
+  const gateway = publicGatewayOrigin(config);
+  const configured = await readPluginGatewayUrl(hermesHome).catch(() => undefined);
+  if (configured === undefined || configured === gateway) return [];
+  return [warn(
+    "plugin-gateway",
+    "Gateway address in Hermes",
+    `Hermes connects to ${configured}, but this gateway is at ${gateway}.`,
+    `Run \`hermes-live setup\`, or set HERMES_LIVE_URL in ${shortHome(join(hermesHome, ".env"))}.`,
+  )];
+}
+
 export async function runDoctor(
   options: DoctorOptions,
   dependencies: DoctorDependencies = {},
@@ -145,19 +157,23 @@ export async function runDoctor(
     checks.push(fail(
       "plugin",
       "Hermes plugin",
-      `A different plugin named hermes-live is installed at ${shortHome(plugin.target, dependencies.home)}.`,
-      "Run `hermes plugins remove hermes-live`, then `hermes-live setup`.",
+      `A different plugin named ${PLUGIN_ID} is installed at ${shortHome(plugin.target, dependencies.home)}.`,
+      `Run \`hermes plugins remove ${PLUGIN_ID}\`, then \`hermes-live setup\`.`,
     ));
   } else {
     const installedVersion = await pluginVersion(plugin.target);
+    const mismatch = `Installed ${installedVersion ? `v${installedVersion}` : "version is unknown"}; package is v${PACKAGE_VERSION}.`;
     checks.push(installedVersion === PACKAGE_VERSION
       ? pass("plugin", "Hermes plugin", `v${installedVersion} at ${shortHome(plugin.target, dependencies.home)}`)
-      : fail(
-        "plugin",
-        "Hermes plugin",
-        `Installed ${installedVersion ? `v${installedVersion}` : "version is unknown"}; package is v${PACKAGE_VERSION}.`,
-        "Run `hermes-live setup` to install the matching plugin.",
-      ));
+      : plugin.managedByHermes
+        ? warn(
+          "plugin",
+          "Hermes plugin",
+          mismatch,
+          `Run \`hermes plugins update ${PLUGIN_ID}\`. The Hermes catalog can be a few days behind npm; both versions work together.`,
+        )
+        : fail("plugin", "Hermes plugin", mismatch, "Run `hermes-live setup` to install the matching plugin."));
+    if (config) checks.push(...await inspectPluginGatewayUrl(hermesHome, config));
   }
 
   const findCommand = dependencies.findCommand ?? findExecutable;

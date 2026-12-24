@@ -1026,7 +1026,7 @@ describe("HermesLiveClient", () => {
   it("supports async same-origin URL providers without retaining gateway tokens in public state", async () => {
     const client = createClient({
       url: undefined,
-      webSocketUrlProvider: async () => "wss://dashboard.example/api/plugins/hermes-live/live?ticket=one-use",
+      webSocketUrlProvider: async () => "wss://dashboard.example/api/plugins/live-voice/live?ticket=one-use",
       token: undefined,
     });
     const connection = client.connect();
@@ -1043,7 +1043,7 @@ describe("HermesLiveClient", () => {
   it("accepts ephemeral loopback auth URLs from the dashboard host", async () => {
     const client = createClient({
       url: undefined,
-      webSocketUrlProvider: async () => "ws://127.0.0.1:3000/api/plugins/hermes-live/live?token=host-session",
+      webSocketUrlProvider: async () => "ws://127.0.0.1:3000/api/plugins/live-voice/live?token=host-session",
       token: undefined,
     });
     const connection = client.connect();

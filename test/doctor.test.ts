@@ -78,7 +78,7 @@ describe("doctor", () => {
       args,
       code: 0,
       stdout: args.includes("--version")
-        ? "Hermes Agent v0.20.0 (2026.8.3)\n"
+        ? "Hermes Agent v1.0.4 (2026.9.24)\n"
         : args.includes("is-active") ? "active\n" : "",
       stderr: "",
       timedOut: false,

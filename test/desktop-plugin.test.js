@@ -7,7 +7,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { host, sibling } from "./fixtures/hermes-plugin-sdk.js";
 
-const bundleUrl = new URL("../plugins/hermes-live/desktop/plugin.js", import.meta.url);
+const bundleUrl = new URL("../plugins/live-voice/desktop/plugin.js", import.meta.url);
 const sdkPath = fileURLToPath(new URL("./fixtures/hermes-plugin-sdk.js", import.meta.url));
 const loadDir = new URL("../node_modules/.cache/hermes-live-desktop-test/", import.meta.url);
 const taskId = "task_0123456789abcdef0123456789abcdef";
@@ -37,14 +37,17 @@ describe("Hermes Desktop plugin bundle", () => {
   it("adds a composer button that waits for a saved chat", async () => {
     const page = await mountDesktop({ chatId: null });
     expect(page.areas).toEqual(["composer.actions", "composer.top"]);
-    expect(page.button("Start Live Voice").disabled).toBe(true);
     expect(page.button("Start Live Voice").title).toContain("Send a message first");
+    await page.click("Start Live Voice");
+    expect(page.text()).toContain("Send a message first");
+    expect(page.requests).toEqual([]);
   });
 
-  it("explains why voice is unavailable when the gateway is offline", async () => {
+  it("says how to install the gateway when only the plugin is installed", async () => {
     const page = await mountDesktop({ status: { configured: true, reachable: false } });
-    await page.waitFor(() => expect(page.button("Start Live Voice").disabled).toBe(true));
-    expect(page.button("Start Live Voice").title).toContain("hermes-live doctor");
+    await page.click("Start Live Voice");
+    await page.waitFor(() => expect(page.text()).toContain("npm install -g hermes-live-voice"));
+    expect(page.requests).toEqual([]);
   });
 
   it("resumes the focused chat through the Webapp's ticketed socket", async () => {
@@ -53,7 +56,7 @@ describe("Hermes Desktop plugin bundle", () => {
     await page.waitFor(() => expect(page.requests[0]?.type).toBe("session.start"));
     expect(page.requests[0].conversation).toEqual({ mode: "resume", sessionId: "chat_1" });
     expect(page.protocols[0]).toBe("hermes-plugin-ticket.fixture");
-    expect(page.mintCalls[0]).toEqual({ path: "/live", pluginId: "hermes-live" });
+    expect(page.mintCalls[0]).toEqual({ path: "/live", pluginId: "live-voice" });
     await page.waitFor(() => expect(page.text()).toContain("Live Voice · connected"));
     expect(page.text()).toContain("This voice provider has no microphone input.");
   });
@@ -67,7 +70,7 @@ describe("Hermes Desktop plugin bundle", () => {
     const remote = await mountDesktop({ mint: "remote" });
     await remote.click("Start Live Voice");
     await remote.waitFor(() => expect(remote.requests[0]?.type).toBe("session.start"));
-    expect(sibling.calls.at(-1)).toEqual({ route: {}, path: "/api/plugins/hermes-live/live" });
+    expect(sibling.calls.at(-1)).toEqual({ route: {}, path: "/api/plugins/live-voice/live" });
   });
 
   it("does not connect when Hermes refuses the socket", async () => {
@@ -177,7 +180,7 @@ async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks 
 
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false });
   await once(server, "listening");
-  const url = `ws://127.0.0.1:${server.address().port}/api/plugins/hermes-live/live`;
+  const url = `ws://127.0.0.1:${server.address().port}/api/plugins/live-voice/live`;
   const requests = [];
   const protocols = [];
   server.on("connection", (socket, request) => {
@@ -234,7 +237,7 @@ async function mountDesktop({ chatId = "chat_1", mint = "webapp", status, tasks 
     },
     onDispose: (dispose) => disposers.push(dispose),
   };
-  expect(plugin.id).toBe("hermes-live");
+  expect(plugin.id).toBe("live-voice");
   plugin.register(ctx);
 
   const { createRoot } = await import("react-dom/client");
