@@ -62,6 +62,15 @@ describe("spoken text", () => {
     ]);
   });
 
+  it("reads on after a command in backticks on one line", () => {
+    expect(read("Run this:\n```npm test```\nThen push it.")).toEqual(["Run this:", "npm test", "Then push it."]);
+  });
+
+  it("skips a code block that has another one inside", () => {
+    expect(read("Look.\n````md\n```ts\nconst a = 1;\n```\nStill code.\n````\nDone.")).toEqual(["Look.", "Done."]);
+    expect(read("Look.\n~~~\n```\nStill code.\n~~~\nDone.")).toEqual(["Look.", "Done."]);
+  });
+
   it("waits for a link or bold text to close", () => {
     const spoken = new SpokenText();
     expect(spoken.push("Read **this. ")).toEqual([]);

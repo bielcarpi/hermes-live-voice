@@ -10,7 +10,8 @@ const ABBREVIATION =
 
 export class SpokenText {
   private line = "";
-  private inCode = false;
+  /** The marks that opened the code block being skipped. */
+  private fence = "";
 
   /** Adds text as it arrives and returns the sentences that are complete. */
   push(text: string): string[] {
@@ -24,7 +25,7 @@ export class SpokenText {
       spoken.push(...this.finishLine(this.line));
       this.line = "";
     }
-    if (!this.inCode && !/^\s*(?:```|~~~|`{1,2}$|~{1,2}$|\|)/u.test(this.line)) {
+    if (!this.fence && !/^\s*(?:```|~~~|`{1,2}$|~{1,2}$|\|)/u.test(this.line)) {
       const ready = completeSentences(this.line);
       if (ready > 0) {
         spoken.push(...split(speakable(this.line.slice(0, ready))));
@@ -38,17 +39,20 @@ export class SpokenText {
   end(): string[] {
     const spoken = this.finishLine(this.line);
     this.line = "";
-    this.inCode = false;
+    this.fence = "";
     return spoken;
   }
 
   private finishLine(line: string): string[] {
-    if (/^\s*(?:```|~~~)/u.test(line)) {
-      this.inCode = !this.inCode;
+    // "```npm test```" on one line is a short command and not the start of a block.
+    const fence = /^\s*(`{3,}(?!.*`)|~{3,})/u.exec(line)?.[1];
+    if (fence) {
+      if (!this.fence) this.fence = fence;
+      else if (fence.startsWith(this.fence) && line.trim() === fence) this.fence = "";
       return [];
     }
     // Code, tables and rules make no sense out loud.
-    if (this.inCode || /^\s*\|/u.test(line) || /^\s*(?:[-*_]\s*){3,}$/u.test(line)) return [];
+    if (this.fence || /^\s*\|/u.test(line) || /^\s*(?:[-*_]\s*){3,}$/u.test(line)) return [];
     return split(speakable(line));
   }
 }
