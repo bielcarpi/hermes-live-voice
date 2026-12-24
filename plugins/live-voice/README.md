@@ -21,7 +21,7 @@ hermes-live setup --provider gemini   # GEMINI_API_KEY
 hermes-live setup                     # OPENAI_API_KEY
 ```
 
-Then turn on **Live Voice** under **Hermes Market → Plugins**, open a chat that already has a message, and press ⚡.
+Then turn on **Live Voice** under **Hermes Market → Plugins**, open a chat, and press ⚡.
 
 If the button says something is missing, press it to see what, or run `hermes-live doctor`.
 
