@@ -1,9 +1,9 @@
 {
   "name": "live-voice",
   "label": "Live Voice",
-  "description": "Continuous realtime voice for Hermes Agent while background work runs and reports back.",
+  "description": "Talk to Hermes while it works, with voice on your own hardware or with OpenAI or Gemini.",
   "icon": "Zap",
-  "version": "1.4.1",
+  "version": "2.0.0",
   "tab": {
     "path": "/live-voice",
     "hidden": true

@@ -1,6 +1,6 @@
 {
   "name": "hermes-live-voice",
-  "version": "1.4.1",
+  "version": "2.0.0",
   "description": "Talk to Hermes Agent while it works, with voice on your own Mac or with OpenAI or Gemini.",
   "type": "module",
   "main": "./dist/index.js",

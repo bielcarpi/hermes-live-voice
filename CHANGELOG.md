@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 - 2026-12-24
 
 Local voice is much faster, and the plugin has a new name.
 
@@ -9,13 +9,20 @@ Local voice is much faster, and the plugin has a new name.
 - Local voice starts to answer while Hermes is still writing, one sentence at a time. It no longer runs a language model of its own between you and Hermes, which was the slowest part and used the most memory. It now uses speech-to-speech 1.1.0, with Smart Turn to notice when you've finished talking, Parakeet to understand you, and Kokoro to speak.
 - Local voice speaks Spanish, French, Italian, Portuguese and Hindi as well as English, and changes voice with the language of the answer. `HERMES_LIVE_LOCAL_VOICE` sets the voice.
 - The plugin is now called `live-voice`, because another plugin in the Hermes catalog is called `hermes-live`. The `hermes-live` command, your settings and your tasks stay where they are.
+- The `hermes_live_status` tool and its slash command are gone. The ⚡ button and `hermes-live doctor` show the same, and Hermes no longer sends the tool's description with every message.
 - Setup asks which voice you want when you haven't chosen one.
 - The background service starts on Linux. systemd refused it because of quotes around a path. Thanks to @wahabtobibello, who found it and wrote the fix in #95.
 - A task that Hermes lost in a restart is closed as failed. Before, it stayed `running` for ever and blocked the tasks behind it. Thanks to @jeremiepas for the report in #130.
 - You can see and stop running tasks in Hermes Desktop while voice is off.
+- Local voice understands "in the background" anywhere in a request: "In the background, check the logs" and "Can you run the tests in the background?" both start a task. After "Yes, do it in the background", the task knows what "it" is. Talk about a noise in the background starts nothing.
+- When you interrupt an answer from local voice, Hermes stops working on it. Before, your next question could wait until the old answer was finished.
+- Saying "stop" while local voice is talking only makes it quiet. Before, it could also stop a background task.
+- Voice opens in chats that already have an answer from Hermes 1.1.0. Before, it stopped with "Hermes Agent is not ready for background tasks". The error messages now say what to do.
+- Press ⚡ in an empty chat to start talking. You no longer have to type a message first.
 - When voice can't start, press the ⚡ button to see what is missing.
+- Security: a gateway without a token now answers only when it's called by its own address. Before, a website could point its own domain at your computer, list your Hermes chats and create new ones.
 - `hermes-live doctor` tells you if Hermes and the gateway don't agree on the gateway's address.
-- Needs Hermes Agent 1.0.4 or newer. Tested with 1.0.4 and 1.1.0.
+- Needs Hermes Agent 1.1.0 or newer. On an older one, setup tells you to run `hermes update` and changes nothing.
 
 ## 1.4.1 - 2026-12-21
 
