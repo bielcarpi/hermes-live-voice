@@ -83,7 +83,7 @@ export function speakable(markdown: string): string {
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
     .replace(/<?\bhttps?:\/\/[^\s<>)]+>?/giu, "")
-    .replace(/<\/?[a-z][^>]*>/giu, "")
+    .replace(/<\/?[a-z][^>]*>/giu, " ")
     .replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/gu, "$2")
     .replace(/(^|[\s(])[*_](?=\S)([^*_]+)(?<=\S)[*_](?=$|[\s).,;:!?])/gu, "$1$2")
     .replace(/`+/gu, "")

@@ -87,6 +87,12 @@ describe("spoken text", () => {
     expect(parts.join(" ")).toBe(sentence);
   });
 
+  it("keeps words apart when it takes out an HTML tag", () => {
+    expect(speakable("Two tests failed<br>One is slow")).toBe("Two tests failed One is slow");
+    expect(speakable("Press <kbd>Enter</kbd>.")).toBe("Press Enter.");
+    expect(speakable("a <<b>script>")).not.toContain("<script");
+  });
+
   it("keeps names with underscores and drops control characters", () => {
     expect(speakable("run_id and *really* fast\u0007")).toBe("run_id and really fast");
   });
